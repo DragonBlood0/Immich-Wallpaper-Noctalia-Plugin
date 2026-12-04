@@ -314,7 +314,7 @@ function M.testConnection(notify, onDone)
       end
     end
     if onDone then
-      onDone(ok, text)
+      onDone(ok, text, data.offline == true)
     end
   end)
 end

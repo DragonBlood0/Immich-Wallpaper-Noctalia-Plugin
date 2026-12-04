@@ -297,5 +297,12 @@
     "original": "Use original",
     "model_tooltip": "Upscayl model {index} of {count}: click for the next, right-click for the previous"
   },
-  "migrated": "Moved {count} downloaded wallpaper files to {dir} (the new default download folder)"
+  "migrated": "Moved {count} downloaded wallpaper files to {dir} (the new default download folder)",
+  "offline": {
+    "title": "No connection to the Immich server",
+    "hint": "Check that the server is running and reachable from this computer (and the Server URL in the settings). My wallpapers keeps working meanwhile.",
+    "retry": "Retry",
+    "retrying": "Connecting…",
+    "open_mine": "My wallpapers"
+  }
 }

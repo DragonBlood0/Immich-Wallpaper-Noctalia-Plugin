@@ -37,6 +37,10 @@ class ImmichError(Exception):
     pass
 
 
+class OfflineError(ImmichError):
+    """The server can't be reached at all (down, wrong address, no network)."""
+
+
 BASE_URL = ""
 API_KEY = ""
 INSECURE = False
@@ -66,6 +70,34 @@ def load_config(path):
 
 SSL_CTX = ssl.create_default_context()
 
+CONNECT_TIMEOUT = 4  # seconds to wait for the server to accept a connection
+_REACHABLE = False
+
+
+def ensure_reachable():
+    """Fail fast (CONNECT_TIMEOUT instead of TIMEOUT) when nothing answers at the
+    server address, once per run. Skipped when an HTTP(S) proxy is configured."""
+    global _REACHABLE
+    if _REACHABLE:
+        return
+    import socket
+
+    parts = urllib.parse.urlsplit(BASE_URL)
+    if urllib.request.getproxies().get(parts.scheme):
+        _REACHABLE = True
+        return
+    host = parts.hostname or ""
+    port = parts.port or (443 if parts.scheme == "https" else 80)
+    try:
+        socket.create_connection((host, port), timeout=CONNECT_TIMEOUT).close()
+    except socket.gaierror:
+        raise OfflineError(f"No connection to the server: cannot resolve {host}") from None
+    except (TimeoutError, socket.timeout):
+        raise OfflineError(f"No connection to the server: {host} did not answer") from None
+    except OSError as e:
+        raise OfflineError(f"No connection to the server: {e.strerror or e}") from None
+    _REACHABLE = True
+
 
 def request(method, path, body=None, params=None, raw=False):
     if not BASE_URL:
@@ -73,6 +105,7 @@ def request(method, path, body=None, params=None, raw=False):
     if not API_KEY:
         raise ImmichError("Immich API key is not configured")
 
+    ensure_reachable()
     url = BASE_URL + "/api" + path
     if params:
         url += "?" + urllib.parse.urlencode(params)
@@ -103,9 +136,9 @@ def request(method, path, body=None, params=None, raw=False):
             ) from None
         raise ImmichError(f"HTTP {e.code} for {path}" + (f": {detail}" if detail else "")) from None
     except urllib.error.URLError as e:
-        raise ImmichError(f"Cannot reach server: {e.reason}") from None
+        raise OfflineError(f"No connection to the server: {e.reason}") from None
     except TimeoutError:
-        raise ImmichError("Connection timed out") from None
+        raise OfflineError("No connection to the server: it stopped responding") from None
 
     if raw:
         return resp
@@ -1675,6 +1708,9 @@ def main():
     try:
         load_config(args.config)
         result = handlers[args.cmd](args)
+    except OfflineError as e:
+        emit({"error": str(e), "offline": True})
+        return 1
     except ImmichError as e:
         emit({"error": str(e)})
         return 1

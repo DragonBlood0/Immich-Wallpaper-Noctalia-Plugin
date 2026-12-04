@@ -95,6 +95,9 @@ local resultsHiddenKey = "" -- hidden albums the shown results were fetched with
 -- connection status line
 local connection = nil -- { ok, text, checkedAt }
 local checkingConnection = false
+-- Set (to the error text) when the server can't be reached. Every Immich request
+-- stops until the user presses Retry; My wallpapers keeps working.
+local offline = nil
 
 -- "browse" (search grid) or "settings" (connection test + album visibility)
 local view = "browse"
@@ -415,7 +418,8 @@ end
 -- ── Data ────────────────────────────────────────────────────────────────────
 
 local function fetchPage(page, append)
-  if not common.configured() then
+  if not common.configured() or offline ~= nil then
+    render()
     return
   end
   searchSeq += 1
@@ -438,6 +442,9 @@ local function fetchPage(page, append)
     loadingMore = false
     if data.error ~= nil then
       errorMessage = data.error
+      if data.offline then
+        offline = data.error
+      end
       render()
       return
     end
@@ -498,7 +505,7 @@ local function loadMore()
 end
 
 local function loadAlbums()
-  if albumsLoading or not common.configured() then
+  if albumsLoading or not common.configured() or offline ~= nil then
     return
   end
   albumsLoading = true
@@ -507,6 +514,9 @@ local function loadAlbums()
     albumsLoading = false
     if data.error ~= nil then
       errorMessage = data.error
+      if data.offline then
+        offline = data.error
+      end
     else
       albums = data.albums or {}
     end
@@ -514,15 +524,23 @@ local function loadAlbums()
   end)
 end
 
-local function checkConnection(notify)
+local function checkConnection(notify, onDone)
   if checkingConnection then
     return
   end
   checkingConnection = true
   render()
-  common.testConnection(notify, function(ok, text)
+  common.testConnection(notify, function(ok, text, isOffline)
     checkingConnection = false
     connection = { ok = ok, text = text, checkedAt = os.time() }
+    if ok then
+      offline = nil
+    elseif isOffline then
+      offline = text
+    end
+    if onDone then
+      onDone(ok)
+    end
     render()
   end)
 end
@@ -920,13 +938,13 @@ local function wallpaperView(path)
     return path, baseName(path)
   end
   local info = assetInfo[id]
-  if info == nil and not infoRequested[id] and common.configured() then
-    infoRequested[id] = true
+  if info == nil and not infoRequested[id] and common.configured() and offline == nil then
+    infoRequested[id] = true -- once per panel session, even on failure (no retry loop)
     common.runHelper({ "info", "--id", id }, function(data)
       if data.error == nil then
         assetInfo[id] = { name = data.name, thumb = data.thumb, width = data.width, height = data.height, favorite = data.favorite == true }
-      else
-        infoRequested[id] = nil -- try again next time the panel opens
+      elseif data.offline then
+        offline = data.error
       end
       render()
     end)
@@ -1067,8 +1085,11 @@ local function loadLocal()
           table.insert(missing, item.id)
         end
       end
-      if #missing > 0 and common.configured() then
+      if #missing > 0 and common.configured() and offline == nil then
         common.runHelper({ "infos", "--ids", table.concat(missing, ",") }, function(res)
+          if res.offline then
+            offline = res.error
+          end
           for _, info in ipairs(res.items or {}) do
             if assetInfo[info.id] == nil then
               assetInfo[info.id] = { name = info.name, width = info.width, height = info.height, favorite = info.favorite == true }
@@ -1656,6 +1677,28 @@ local function body()
       ui.label({ text = tr("empty.unconfigured"), color = "on_surface_variant", textAlign = "center", maxWidth = 560 }),
       ui.button({ text = tr("open_settings"), glyph = "settings", variant = "primary", onClick = "onSettingsClicked" }),
     })
+  end
+  if offline ~= nil then
+    return ui.column({ gap = 12, align = "center", paddingV = 60 }, {
+      ui.glyph({ name = "cloud-off", size = 40, color = "error" }),
+      ui.label({ text = tr("offline.title"), color = "error", fontSize = 16, textAlign = "center" }),
+      ui.label({ text = offline, color = "on_surface_variant", textAlign = "center", maxWidth = 560, fontSize = 12 }),
+      ui.label({ text = tr("offline.hint"), color = "on_surface_variant", textAlign = "center", maxWidth = 560 }),
+      ui.row({ gap = 8, align = "center" }, {
+        ui.button({
+          text = if checkingConnection then tr("offline.retrying") else tr("offline.retry"),
+          glyph = "refresh",
+          variant = "primary",
+          enabled = not checkingConnection,
+          onClick = "onRetryConnection",
+        }),
+        ui.button({ text = tr("offline.open_mine"), glyph = "photo", variant = "outline", onClick = "onOpenMineClicked" }),
+        ui.button({ text = tr("open_settings"), glyph = "settings", variant = "ghost", onClick = "onSettingsClicked" }),
+      }),
+    })
+  end
+  if checkingConnection and #results == 0 and not loading then
+    return message(tr("status.connecting"), "on_surface_variant", "loader-2")
   end
   if loading then
     return message(tr("searching"), "on_surface_variant", "loader-2")
@@ -2643,6 +2686,10 @@ function onRefreshClicked()
   end
 end
 
+function onOpenMineClicked()
+  setTab("downloaded")
+end
+
 function onSettingsClicked()
   panel.close()
   noctalia.openSettings()
@@ -2794,6 +2841,39 @@ function onOpen(_context)
   render()
 end
 
+-- Albums and the first results, once the server has answered.
+function startRemoteLoad()
+  if #albums == 0 then
+    loadAlbums() -- needed by both the album picker and the settings page
+  end
+  if hasSearched and view == "browse" and resultsHiddenKey ~= table.concat(hiddenAlbumIds(), ",") then
+    hiddenAlbumsChanged = false
+    runSearch() -- results predate a change to hidden albums
+    return
+  end
+  if not hasSearched then
+    -- First open: show something straight away.
+    if (modeNeedsQuery() and noctalia.string.trim(query) == "") or (mode() == "album" and albumId == "") then
+      modeIndex = table.find(MODES, "recent") or 1
+    end
+    runSearch()
+  end
+end
+
+function onRetryConnection()
+  offline = nil
+  errorMessage = ""
+  infoRequested = {}
+  checkConnection(false, function(ok)
+    if ok then
+      if hasSearched and #results == 0 then
+        runSearch()
+      end
+      startRemoteLoad()
+    end
+  end)
+end
+
 function onFrameTick(_deltaMs)
   panel.setNeedsFrameTick(false)
   if pendingClick ~= nil then
@@ -2819,22 +2899,11 @@ function onFrameTick(_deltaMs)
     render()
     return
   end
-  if connection == nil or not connection.ok then
-    checkConnection(false)
-  end
-  if #albums == 0 then
-    loadAlbums() -- needed by both the album picker and the settings page
-  end
-  if hasSearched and view == "browse" and resultsHiddenKey ~= table.concat(hiddenAlbumIds(), ",") then
-    hiddenAlbumsChanged = false
-    runSearch() -- results predate a change to hidden albums
-    return
-  end
-  if not hasSearched then
-    -- First open: show something straight away.
-    if (modeNeedsQuery() and noctalia.string.trim(query) == "") or (mode() == "album" and albumId == "") then
-      modeIndex = table.find(MODES, "recent") or 1
+  -- Check the server first (fails within seconds when it is down); only then
+  -- load albums and results, so an unreachable server costs one request.
+  checkConnection(false, function(ok)
+    if ok then
+      startRemoteLoad()
     end
-    runSearch()
-  end
+  end)
 end

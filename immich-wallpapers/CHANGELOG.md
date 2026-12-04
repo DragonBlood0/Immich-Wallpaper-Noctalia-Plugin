@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.22.0
+
+### Fixed
+- When the Immich server can't be reached, the plugin no longer keeps retrying in the background. Opening the
+  panel now checks the connection first; if the server is down, unreachable or the address is wrong, the
+  **Immich library** tab shows *No connection to the Immich server* with **Retry**, **My wallpapers** and
+  **Open settings** buttons, and no further requests are made until you press Retry.
+- An unreachable server is detected in about 4 seconds instead of waiting 30 seconds per request.
+- **My wallpapers** keeps working normally while the server is offline.
+
 ## 1.21.0
 
 First public release of **Immich Wallpapers**, a plugin for [Noctalia](https://noctalia.dev) v5.4+ (plugin API 40+).
