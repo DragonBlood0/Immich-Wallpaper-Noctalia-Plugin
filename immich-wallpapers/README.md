@@ -60,14 +60,51 @@ installed copy keeps `install.sh` and `uninstall.sh`. This copy does not update 
 
 ### Setting up
 
-However you installed it:
+However you installed it, connect it to your Immich server once:
 
-1. In Immich, open **Account Settings → API Keys → New API Key** and give it at least `asset.read`, `asset.view`,
-   `asset.download` and `album.read` (add `asset.update` for the favorite button, and `user.read` and `server.about` to
-   show your name and server version).
-2. In Noctalia, open **Settings → Plugins → Immich Wallpapers** and fill in **Server URL** and **API Key**. Saving
-   tests the connection and shows the result as a notification.
-3. Add the **Immich Wallpapers** widget to your bar (**Settings → Bar → add widget**).
+#### 1. Create an Immich API key
+
+1. Open your Immich server in a browser and sign in.
+2. Click your profile picture (top right) → **Account Settings**.
+3. Open **API Keys** and click **New API Key**.
+4. Give it a name (e.g. `Noctalia wallpapers`) and tick these permissions:
+
+   | Permission | Needed for |
+   |---|---|
+   | `asset.read` | searching (smart, file name, recent, random) and photo details |
+   | `asset.view` | thumbnails and previews |
+   | `asset.download` | downloading the full photo to set as wallpaper |
+   | `album.read` | the album list and searching inside an album |
+   | `user.read` | showing your name in the panel header (optional) |
+   | `asset.update` | the heart button that favorites photos in Immich (optional) |
+
+   Nothing else is needed; the plugin never deletes or uploads anything on the server.
+5. Click **Create** and **copy the key now**: Immich shows it only once. (Lost it? Delete it and make a new one.)
+
+#### 2. Enter the server and key in Noctalia
+
+1. Open the plugin's settings: Noctalia **Settings → Plugins → Plugins → Immich Wallpapers**, or run
+   `noctalia msg settings-open-plugin ryuo/immich-wallpapers`.
+2. **Server URL**: the address you open Immich at, for example `https://photos.example.com` or
+   `http://192.168.1.20:2283` (with or without a trailing `/api`).
+3. **API Key**: paste the key from step 1.
+4. Only if your server uses a self-signed HTTPS certificate: switch on **Allow Self-Signed Certificates**.
+5. As soon as the URL and key are filled in (and whenever you change them), the plugin tests the connection and shows
+   the result as a notification: your name and Immich version on success, or what went wrong, such as a wrong URL
+   or a missing permission.
+
+The key is stored only on this computer, in the plugin's settings.
+
+#### 3. Add the bar widget and start
+
+1. Add the **Immich Wallpapers** widget to your bar: **Settings → Bar → add widget**.
+2. Click it to open the browser (or run `noctalia msg panel-toggle ryuo/immich-wallpapers:browser`).
+3. In **Immich library**, type something like `snowy forest` and press Enter, pick the monitor under **Apply to**,
+   and click a photo to set it as your wallpaper. It is downloaded to `~/Pictures/Immich-Wallpapers` and shows up
+   under **My wallpapers** from then on.
+
+The other settings (download folder, image quality, landscape only, minimum width, results per page, close after
+applying) are optional; see [Settings](#settings).
 
 ### Manual install
 

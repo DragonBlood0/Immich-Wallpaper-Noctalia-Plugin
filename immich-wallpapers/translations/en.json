@@ -64,7 +64,7 @@
     },
     "api_key": {
       "label": "API Key",
-      "description": "Create one in Immich under Account Settings → API Keys (needs asset.read, asset.view, asset.download, album.read; asset.update for the favorite button)"
+      "description": "Create one in Immich under Account Settings → API Keys with asset.read, asset.view, asset.download and album.read (optional: user.read for your name, asset.update for the favorite button)"
     },
     "insecure_tls": {
       "label": "Allow Self-Signed Certificates",
