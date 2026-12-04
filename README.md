@@ -35,10 +35,20 @@ Noctalia then keeps the plugin up to date by itself. Prefer a one-off install? D
 [release](https://github.com/DragonBlood0/Immich-Wallpaper-Noctalia-Plugin/releases), extract it and run
 `./install.sh`.
 
+After installing, follow [First setup](#first-setup) below to connect it to Immich.
+
 Full documentation (setup, usage, settings, manual install): [immich-wallpapers/README.md](immich-wallpapers/README.md).
 Changes: [immich-wallpapers/CHANGELOG.md](immich-wallpapers/CHANGELOG.md).
 
-## Setting up
+## Repository layout
+
+```
+catalog.toml             index Noctalia reads to list the plugin (generated: python3 tools/update-catalog.py)
+immich-wallpapers/       the plugin (plugin.toml, Luau entries, Python helper, translations, thumbnail)
+tools/update-catalog.py  regenerates catalog.toml from the plugin's plugin.toml
+```
+
+## First setup
 
 However you installed it, connect it to your Immich server once:
 
@@ -85,11 +95,3 @@ The key is stored only on this computer, in the plugin's settings.
 
 The other settings (download folder, image quality, landscape only, minimum width, results per page, close after
 applying) are optional; see [Settings](immich-wallpapers/README.md#settings).
-
-## Repository layout
-
-```
-catalog.toml             index Noctalia reads to list the plugin (generated: python3 tools/update-catalog.py)
-immich-wallpapers/       the plugin (plugin.toml, Luau entries, Python helper, translations, thumbnail)
-tools/update-catalog.py  regenerates catalog.toml from the plugin's plugin.toml
-```
