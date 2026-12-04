@@ -19,7 +19,7 @@ This repository is a Noctalia plugin source, so Noctalia can install the plugin 
 With Noctalia running:
 
 ```sh
-noctalia msg plugins source add immich-wallpapers git https://github.com/DragonBlood0/Immich-Wallpaler-Noctalia-Plugin
+noctalia msg plugins source add immich-wallpapers git https://github.com/DragonBlood0/Immich-Wallpaper-Noctalia-Plugin
 noctalia msg plugins enable ryuo/immich-wallpapers
 ```
 
@@ -36,7 +36,7 @@ noctalia msg plugins update immich-wallpapers
 ### Install from a release
 
 If you'd rather not add a source, download `immich-wallpapers-<version>.tar.gz` (or `.zip`) from the
-[Releases](https://github.com/DragonBlood0/Immich-Wallpaler-Noctalia-Plugin/releases) page, extract it, and with Noctalia running:
+[Releases](https://github.com/DragonBlood0/Immich-Wallpaper-Noctalia-Plugin/releases) page, extract it, and with Noctalia running:
 
 ```sh
 cd ~/Downloads/immich-wallpapers
@@ -63,7 +63,7 @@ However you installed it:
 
 Everything `install.sh` does can be done by hand. No root access is needed.
 
-1. **Download the release.** Open the [Releases](https://github.com/DragonBlood0/Immich-Wallpaler-Noctalia-Plugin/releases) page, download
+1. **Download the release.** Open the [Releases](https://github.com/DragonBlood0/Immich-Wallpaper-Noctalia-Plugin/releases) page, download
    `immich-wallpapers-<version>.tar.gz` (or the `.zip`) from the latest release, and extract it:
 
    ```sh

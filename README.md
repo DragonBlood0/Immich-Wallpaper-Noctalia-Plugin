@@ -14,12 +14,12 @@ optional Upscayl upscaling, and a tab for your local wallpapers.
 This repository is a Noctalia plugin source. With Noctalia running:
 
 ```sh
-noctalia msg plugins source add immich-wallpapers git https://github.com/DragonBlood0/Immich-Wallpaler-Noctalia-Plugin
+noctalia msg plugins source add immich-wallpapers git https://github.com/DragonBlood0/Immich-Wallpaper-Noctalia-Plugin
 noctalia msg plugins enable ryuo/immich-wallpapers
 ```
 
 Noctalia then keeps the plugin up to date by itself. Prefer a one-off install? Download the latest
-[release](https://github.com/DragonBlood0/Immich-Wallpaler-Noctalia-Plugin/releases), extract it and run
+[release](https://github.com/DragonBlood0/Immich-Wallpaper-Noctalia-Plugin/releases), extract it and run
 `./install.sh`.
 
 Full documentation (setup, usage, settings, manual install): [immich-wallpapers/README.md](immich-wallpapers/README.md).
