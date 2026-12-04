@@ -6,7 +6,7 @@
 #   ./uninstall.sh --purge         also delete cached thumbnails and the plugin's
 #                                  saved panel state / connection file
 #
-# Downloaded wallpapers (the Immich folder in your wallpaper directory) are never
+# Downloaded wallpapers (~/Pictures/Immich-Wallpapers by default) are never
 # deleted. Plugin settings stay in Noctalia's settings.toml.
 set -euo pipefail
 
