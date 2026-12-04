@@ -24,8 +24,17 @@ noctalia msg plugins source add immich-wallpapers git https://github.com/DragonB
 noctalia msg plugins enable ryuo/immich-wallpapers
 ```
 
-Or in Noctalia: **Settings → Plugins → Add source**, choose *git*, paste the repository URL, then switch on
-**Immich Wallpapers** in the plugin list.
+**Or from the Settings window:**
+
+1. Open Noctalia **Settings → Plugins** and select **Sources**.
+2. Click **+ Add Source**. In the *Add Plugin Source* dialog:
+   - **Kind:** Git
+   - **Source ID:** `immich-wallpapers`
+   - **Location:** `https://github.com/DragonBlood0/Immich-Wallpaper-Noctalia-Plugin`
+3. Click **+ Add Source**.
+4. Select **Plugins**, find **Immich Wallpapers** and switch it on. If it isn't listed yet, run
+   `noctalia msg plugins enable ryuo/immich-wallpapers` once; Noctalia downloads the source when a plugin from it is
+   enabled.
 
 Updates arrive automatically: Noctalia checks its git sources on startup and every 6 hours (unless
 `[plugins].auto_update` is set to `"none"` or `"official"`). To update right away:
