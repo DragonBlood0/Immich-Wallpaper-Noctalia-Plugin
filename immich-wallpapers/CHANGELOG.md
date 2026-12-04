@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.23.0
+
+### Changed
+- The loading indicator now spins. Noctalia's plugin UI can't rotate an icon, so the helper draws the `loader-2`
+  icon in the theme's text colour at 12 angles (cached) and the panel steps through them while something is
+  loading: searching, connecting, loading My wallpapers / Downloaded, and the connection test on the settings
+  page. Without Pillow or Noctalia's icon font it falls back to the still icon.
+
 ## 1.22.0
 
 ### Fixed

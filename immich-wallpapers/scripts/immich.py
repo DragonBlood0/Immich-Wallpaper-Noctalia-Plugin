@@ -1064,6 +1064,53 @@ def cmd_delete(args):
     return {"deleted": deleted}
 
 
+SPINNER_FRAMES = 12
+
+
+def noctalia_font_dir():
+    dirs = [os.path.join(d, "noctalia", "assets", "fonts")
+            for d in (os.environ.get("XDG_DATA_DIRS") or "/usr/local/share:/usr/share").split(":") if d]
+    dirs += ["/usr/share/noctalia/assets/fonts", "/usr/local/share/noctalia/assets/fonts"]
+    return next((d for d in dirs if os.path.exists(os.path.join(d, "noctalia-tabler.ttf"))), None)
+
+
+def cmd_spinner(args):
+    """Frames of Noctalia's loader-2 icon in a given colour, each turned a further
+    360/SPINNER_FRAMES degrees, for an animated loading indicator (the plugin UI
+    can't rotate a glyph). Cached per colour and size."""
+    color = args.color.lstrip("#")
+    if len(color) != 6 or any(c not in "0123456789abcdefABCDEF" for c in color):
+        raise ImmichError("spinner: colour must be #RRGGBB")
+    px = max(8, min(int(args.size), 256))
+    folder = os.path.join(CACHE_DIR, "spinner", f"{color.lower()}-{px}")
+    frames = [os.path.join(folder, f"frame-{i:02d}.png") for i in range(SPINNER_FRAMES)]
+    if all(os.path.exists(f) for f in frames):
+        return {"frames": frames}
+    fonts = noctalia_font_dir()
+    if fonts is None:
+        raise ImmichError("spinner: Noctalia's icon font was not found")
+    try:
+        from PIL import Image, ImageDraw, ImageFont
+    except ImportError:
+        raise ImmichError("spinner: Pillow is not installed") from None
+    with open(os.path.join(fonts, "tabler.json"), encoding="utf-8") as fh:
+        codepoint = int(json.load(fh)["loader-2"]["codepoint"][2:], 16)
+    font = ImageFont.truetype(os.path.join(fonts, "noctalia-tabler.ttf"), px)
+    base = Image.new("RGBA", (px, px), (0, 0, 0, 0))
+    draw = ImageDraw.Draw(base)
+    left, top, right, bottom = draw.textbbox((0, 0), chr(codepoint), font=font)
+    rgb = tuple(int(color[i:i + 2], 16) for i in (0, 2, 4))
+    draw.text(((px - (right - left)) / 2 - left, (px - (bottom - top)) / 2 - top), chr(codepoint), font=font,
+              fill=rgb + (255,))
+    os.makedirs(folder, exist_ok=True)
+    for i, path in enumerate(frames):
+        frame = base.rotate(-i * 360 / SPINNER_FRAMES, resample=Image.BICUBIC)  # clockwise
+        tmp = f"{path}.{os.getpid()}.part"
+        frame.save(tmp, "PNG")
+        os.replace(tmp, path)
+    return {"frames": frames}
+
+
 def cmd_migrate(args):
     """Move the plugin's downloads (immich_* originals and crops, and .upscaled/
     copies) from an old download folder to a new one. Never overwrites; leaves
@@ -1615,6 +1662,9 @@ def main():
     d.add_argument("--keep", type=int, default=0, help="prune dest-dir to this many files (0 = never)")
 
     sub.add_parser("modes")
+    sp = sub.add_parser("spinner")
+    sp.add_argument("--color", required=True)
+    sp.add_argument("--size", type=int, default=80)
     mg = sub.add_parser("migrate")
     mg.add_argument("--src", required=True)
     mg.add_argument("--dst", required=True)
@@ -1682,6 +1732,7 @@ def main():
         "stream": cmd_stream,
         "upscayl-info": cmd_upscayl_info,
         "migrate": cmd_migrate,
+        "spinner": cmd_spinner,
         "upscale": cmd_upscale,
         "delete": cmd_delete,
     }

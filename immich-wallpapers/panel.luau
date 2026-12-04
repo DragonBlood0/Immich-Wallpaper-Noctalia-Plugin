@@ -1052,9 +1052,44 @@ local function nowShowing()
   return ui.row({ key = "now-showing", gap = 12, align = "stretch" }, cards)
 end
 
+-- Animated loading indicator. The UI can't rotate a glyph, so the helper draws
+-- loader-2 in the theme colour at 12 angles and render() steps through them while
+-- a spinner is on screen (onFrameTick). Falls back to the static glyph.
+local SPINNER_FRAME_MS = 80
+local spinnerFrames = nil -- list of PNG paths
+local spinnerRequested = false
+local spinnerIndex = 1
+local spinnerElapsed = 0
+local spinnerShown = false -- set while building the tree; drives the frame tick
+
+local function spinner(size)
+  if spinnerFrames == nil and not spinnerRequested then
+    spinnerRequested = true -- once per panel session, even on failure
+    local color = noctalia.getColor("on_surface_variant")
+    if type(color) == "string" and string.match(color, "^#%x%x%x%x%x%x$") then
+      common.runHelper({ "spinner", "--color", color, "--size", "96" }, function(data)
+        if data.error == nil and type(data.frames) == "table" and #data.frames > 0 then
+          spinnerFrames = data.frames
+          render()
+        end
+      end)
+    end
+  end
+  if spinnerFrames == nil then
+    return ui.glyph({ name = "loader-2", size = size, color = "on_surface_variant" })
+  end
+  spinnerShown = true
+  return ui.image({
+    path = spinnerFrames[((spinnerIndex - 1) % #spinnerFrames) + 1],
+    width = size,
+    height = size,
+    fit = "contain",
+  })
+end
+
 local function message(text, color, glyph)
   return ui.column({ gap = 12, align = "center", paddingV = 60 }, {
-    ui.glyph({ name = glyph, size = 40, color = color }),
+    if glyph == "loader-2" then spinner(40) else ui.glyph({ name = glyph, size = 40, color = color }),
     ui.label({ text = text, color = color, textAlign = "center", maxWidth = 560 }),
   })
 end
@@ -1951,7 +1986,7 @@ end
 local function connectionResult()
   if checkingConnection then
     return ui.row({ gap = 8, align = "center", flexGrow = 1 }, {
-      ui.glyph({ name = "loader-2", size = 22, color = "on_surface_variant" }),
+      spinner(22),
       ui.label({ text = tr("connection.testing"), color = "on_surface_variant" }),
     })
   end
@@ -2102,6 +2137,7 @@ local function settingsView()
 end
 
 render = function()
+  spinnerShown = false
   local configured = common.configured()
   local status, statusColor = statusText()
 
@@ -2466,6 +2502,9 @@ render = function()
     table.insert(children, settingsView())
   end
   panel.render(ui.column({ flexGrow = 1, gap = 12, align = "stretch" }, children))
+  if spinnerShown then
+    panel.setNeedsFrameTick(true) -- keep the spinner turning
+  end
 end
 
 -- ── Callbacks ───────────────────────────────────────────────────────────────
@@ -2874,8 +2913,18 @@ function onRetryConnection()
   end)
 end
 
-function onFrameTick(_deltaMs)
+function onFrameTick(deltaMs)
   panel.setNeedsFrameTick(false)
+  if spinnerShown then
+    spinnerElapsed += tonumber(deltaMs) or 16
+    if spinnerElapsed >= SPINNER_FRAME_MS then
+      spinnerElapsed = 0
+      spinnerIndex += 1
+      render() -- re-arms the tick while a spinner is still shown
+    else
+      panel.setNeedsFrameTick(true)
+    end
+  end
   if pendingClick ~= nil then
     if nowMs() - pendingClick.at > DOUBLE_CLICK_MS then
       local click = pendingClick
