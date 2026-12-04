@@ -1,0 +1,29 @@
+# Changelog
+
+## 1.21.0
+
+First public release of **Immich Wallpapers**, a plugin for [Noctalia](https://noctalia.dev) v5.4+ (plugin API 40+).
+Fully vibe coded with Claude Code; free to use, edit and fork (MIT).
+
+### Immich library
+- Smart search, file-name search, albums, recent and random photos, Immich favorites only.
+- Filters: colour, minimum resolution (or match monitor), aspect ratio (or match monitor); hidden albums.
+- Sort by color, aspect ratio or resolution, ascending or descending.
+- Heart button to favorite or unfavorite photos on the Immich server.
+
+### My wallpapers
+- Downloaded Immich wallpapers (stored locally in `~/Pictures/Immich-Wallpapers` by default).
+- "Show system wallpapers" toggle mixes in your own wallpaper folder; **Add images…** imports more.
+- Local favorites (stars), separate from Immich, with a Favorites view; favorites are listed first.
+- The same sorting and filters as the library, applied to the local files.
+- Delete removes local files only, never anything on the Immich server.
+
+### Preview and editor
+- Full-image preview, or preview on a chosen monitor.
+- **Edit image**: crop for a specific monitor with mouse drag (pan), wheel (zoom) and sliders, with a live preview.
+- **Apply to** a single monitor or all monitors.
+- Optional upscaling with [Upscayl](https://upscayl.org) (2×/3×/4×, any installed model).
+
+### Other
+- Monitor cards show what each display is showing, with a favorite star.
+- Downloads from the old default folder (`<wallpaper folder>/Immich`) are moved to the new default once.
