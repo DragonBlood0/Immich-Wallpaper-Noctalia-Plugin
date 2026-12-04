@@ -15,7 +15,8 @@ on a specific monitor.
 
 ### Quick install
 
-1. Download `immich-wallpapers-1.2.0.tar.gz` (or `.zip`) and extract it anywhere, e.g. your Downloads folder.
+1. Download `immich-wallpapers-<version>.tar.gz` (or `.zip`) from the
+   [Releases](../../releases) page and extract it anywhere, e.g. your Downloads folder.
 2. Make sure Noctalia is running, then in a terminal:
 
    ```sh
@@ -39,15 +40,58 @@ Then set it up:
 
 ### Manual install
 
-If you prefer not to run the script, copy the `immich-wallpapers` folder into a folder of your choice (for example
-`~/.local/share/noctalia/local-plugins/`) and run:
+Everything `install.sh` does can be done by hand. No root access is needed.
+
+1. **Get the plugin.** Download the latest `.tar.gz` or `.zip` from the [Releases](../../releases) page and extract
+   it, or clone this repository:
+
+   ```sh
+   git clone https://github.com/DragonBlood0/Immich-Wallpaler-Noctalia-Plugin.git immich-wallpapers
+   ```
+
+2. **Copy it into a plugins folder.** Any folder works; this is the one the script uses:
+
+   ```sh
+   mkdir -p ~/.local/share/noctalia/local-plugins
+   cp -r immich-wallpapers ~/.local/share/noctalia/local-plugins/
+   rm -rf ~/.local/share/noctalia/local-plugins/immich-wallpapers/.git   # only if you cloned
+   chmod +x ~/.local/share/noctalia/local-plugins/immich-wallpapers/scripts/immich.py
+   ```
+
+   The folder must contain `plugin.toml` directly, i.e.
+   `~/.local/share/noctalia/local-plugins/immich-wallpapers/plugin.toml`.
+
+3. **Tell Noctalia about the plugins folder** (with Noctalia running). The source points at the folder that
+   *contains* `immich-wallpapers`, not at the plugin folder itself:
+
+   ```sh
+   noctalia msg plugins source add local-plugins path ~/.local/share/noctalia/local-plugins
+   ```
+
+   Skip this if `noctalia msg plugins source list` already shows that folder.
+
+4. **Enable the plugin:**
+
+   ```sh
+   noctalia msg plugins list | grep immich      # should show ryuo/immich-wallpapers
+   noctalia msg plugins enable ryuo/immich-wallpapers
+   ```
+
+   If it isn't listed, run `noctalia msg config-reload` and try again.
+
+5. **Set it up** as in steps 1 to 3 of the quick install above (API key, server URL, bar widget).
+
+To update manually, replace the files in the plugin folder with the new version (your settings live elsewhere and
+are kept), then run `noctalia msg plugins disable ryuo/immich-wallpapers` and
+`noctalia msg plugins enable ryuo/immich-wallpapers` to reload it.
+
+To uninstall manually:
 
 ```sh
-noctalia msg plugins source add local-plugins path ~/.local/share/noctalia/local-plugins
-noctalia msg plugins enable ryuo/immich-wallpapers
+noctalia msg plugins disable ryuo/immich-wallpapers
+rm -rf ~/.local/share/noctalia/local-plugins/immich-wallpapers
+noctalia msg plugins source remove local-plugins   # only if nothing else is in that folder
 ```
-
-The source points at the folder that *contains* `immich-wallpapers`, not at the plugin folder itself.
 
 ### Updating
 
