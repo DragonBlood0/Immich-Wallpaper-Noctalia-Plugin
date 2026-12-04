@@ -5,6 +5,7 @@ Pick wallpapers straight from your [Immich](https://immich.app) photo library. S
 Immich favorites. Sort the results by color, aspect ratio or resolution, then click one to set it on all monitors or
 on a specific monitor.
 
+> [!CAUTION]
 > **Fully vibe coded.** This plugin was written entirely with AI assistance (Claude Code). Everyone is free to use,
 > edit, fork, share or do whatever they like with it (MIT licensed, see [LICENSE](LICENSE)).
 

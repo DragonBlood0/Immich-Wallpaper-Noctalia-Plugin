@@ -6,6 +6,7 @@ optional Upscayl upscaling, and a tab for your local wallpapers.
 
 ![Immich Wallpapers](immich-wallpapers/thumbnail.webp)
 
+> [!CAUTION]
 > **Fully vibe coded.** This plugin was written entirely with AI assistance (Claude Code). Everyone is free to use,
 > edit, fork, share or do whatever they like with it (MIT licensed, see [LICENSE](LICENSE)).
 
