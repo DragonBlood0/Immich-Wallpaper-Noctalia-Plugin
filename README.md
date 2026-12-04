@@ -1,246 +1,34 @@
-# Immich Wallpapers
+# Immich Wallpapers for Noctalia
 
-Pick wallpapers straight from your [Immich](https://immich.app) photo library. Search with Immich's smart search
-("snowy forest at dawn"), by file name, by album, or browse recent and random photos, optionally limited to your
-Immich favorites. Sort the results by color, aspect ratio or resolution, then click one to set it on all monitors or
-on a specific monitor.
+A [Noctalia](https://noctalia.dev) v5 plugin that turns your [Immich](https://immich.app) photo library into a
+wallpaper picker: smart search, albums and favorites, color / resolution / aspect filters, a per-monitor crop editor,
+optional Upscayl upscaling, and a tab for your local wallpapers.
+
+![Immich Wallpapers](immich-wallpapers/thumbnail.webp)
 
 > **Fully vibe coded.** This plugin was written entirely with AI assistance (Claude Code). Everyone is free to use,
 > edit, fork, share or do whatever they like with it (MIT licensed, see [LICENSE](LICENSE)).
 
-## Installation
+## Install
 
-**Requirements:** [Noctalia](https://noctalia.dev) v5.4 or newer (plugin API 40+) (the native shell, not the QML `noctalia-shell` 4.x),
-`python3`, and an Immich server (tested with Immich 3.4).
-
-### Quick install
-
-1. Download `immich-wallpapers-<version>.tar.gz` (or `.zip`) from the
-   [Releases](../../releases) page and extract it anywhere, e.g. your Downloads folder.
-2. Make sure Noctalia is running, then in a terminal:
-
-   ```sh
-   cd ~/Downloads/immich-wallpapers
-   ./install.sh
-   ```
-
-The script copies the plugin to `~/.local/share/noctalia/local-plugins/immich-wallpapers`, registers that folder with
-Noctalia as a local plugin source, and enables the plugin. Nothing is downloaded and no root access is needed. Use
-`./install.sh --dir <folder>` to keep it somewhere else. You can delete the extracted folder afterwards; the
-installed copy keeps `install.sh` and `uninstall.sh`.
-
-Then set it up:
-
-1. In Immich, open **Account Settings → API Keys → New API Key** and give it at least `asset.read`, `asset.view`,
-   `asset.download` and `album.read` (add `asset.update` for the favorite button, and `user.read` and `server.about` to
-   show your name and server version).
-2. In Noctalia, open **Settings → Plugins → Immich Wallpapers** and fill in **Server URL** and **API Key**. Saving
-   tests the connection and shows the result as a notification.
-3. Add the **Immich Wallpapers** widget to your bar (**Settings → Bar → add widget**).
-
-### Manual install
-
-Everything `install.sh` does can be done by hand. No root access is needed.
-
-1. **Download the release.** Open the [Releases](../../releases) page, download
-   `immich-wallpapers-<version>.tar.gz` (or the `.zip`) from the latest release, and extract it:
-
-   ```sh
-   cd ~/Downloads
-   tar -xzf immich-wallpapers-<version>.tar.gz     # or: unzip immich-wallpapers-<version>.zip
-   ```
-
-   This gives you an `immich-wallpapers` folder. You don't need to clone this repository.
-
-2. **Copy it into a plugins folder.** Any folder works; this is the one the script uses:
-
-   ```sh
-   mkdir -p ~/.local/share/noctalia/local-plugins
-   cp -r immich-wallpapers ~/.local/share/noctalia/local-plugins/
-   chmod +x ~/.local/share/noctalia/local-plugins/immich-wallpapers/scripts/immich.py
-   ```
-
-   The folder must contain `plugin.toml` directly, i.e.
-   `~/.local/share/noctalia/local-plugins/immich-wallpapers/plugin.toml`.
-
-3. **Tell Noctalia about the plugins folder** (with Noctalia running). The source points at the folder that
-   *contains* `immich-wallpapers`, not at the plugin folder itself:
-
-   ```sh
-   noctalia msg plugins source add local-plugins path ~/.local/share/noctalia/local-plugins
-   ```
-
-   Skip this if `noctalia msg plugins source list` already shows that folder.
-
-4. **Enable the plugin:**
-
-   ```sh
-   noctalia msg plugins list | grep immich      # should show ryuo/immich-wallpapers
-   noctalia msg plugins enable ryuo/immich-wallpapers
-   ```
-
-   If it isn't listed, run `noctalia msg config-reload` and try again.
-
-5. **Set it up** as in steps 1 to 3 of the quick install above (API key, server URL, bar widget).
-
-To update manually, download the new release and replace the files in the plugin folder with it (your settings live elsewhere and
-are kept), then run `noctalia msg plugins disable ryuo/immich-wallpapers` and
-`noctalia msg plugins enable ryuo/immich-wallpapers` to reload it.
-
-To uninstall manually:
+This repository is a Noctalia plugin source. With Noctalia running:
 
 ```sh
-noctalia msg plugins disable ryuo/immich-wallpapers
-rm -rf ~/.local/share/noctalia/local-plugins/immich-wallpapers
-noctalia msg plugins source remove local-plugins   # only if nothing else is in that folder
+noctalia msg plugins source add immich-wallpapers git https://github.com/DragonBlood0/Immich-Wallpaler-Noctalia-Plugin
+noctalia msg plugins enable ryuo/immich-wallpapers
 ```
 
-### Updating
+Noctalia then keeps the plugin up to date by itself. Prefer a one-off install? Download the latest
+[release](https://github.com/DragonBlood0/Immich-Wallpaler-Noctalia-Plugin/releases), extract it and run
+`./install.sh`.
 
-Extract the new version and run `./install.sh` again. Your settings, hidden albums and other choices are kept.
+Full documentation (setup, usage, settings, manual install): [immich-wallpapers/README.md](immich-wallpapers/README.md).
+Changes: [immich-wallpapers/CHANGELOG.md](immich-wallpapers/CHANGELOG.md).
 
-### Uninstalling
+## Repository layout
 
-```sh
-cd ~/.local/share/noctalia/local-plugins/immich-wallpapers
-./uninstall.sh            # remove the plugin (and its source, if nothing else is in that folder)
-./uninstall.sh --purge    # also delete cached thumbnails and saved panel state
 ```
-
-Wallpapers you already downloaded are never deleted.
-
-## Plugin
-
-| Field | Value |
-| --- | --- |
-| ID | `ryuo/immich-wallpapers` |
-| Panel | `ryuo/immich-wallpapers:browser` |
-| Bar widget | `immich` |
-| Service | `service` |
-
-## Usage
-
-Click the **Immich Wallpapers** widget in your bar, or open the browser with:
-
-```sh
-noctalia msg panel-toggle ryuo/immich-wallpapers:browser
+catalog.toml             index Noctalia reads to list the plugin (generated: python3 tools/update-catalog.py)
+immich-wallpapers/       the plugin (plugin.toml, Luau entries, Python helper, translations, thumbnail)
+tools/update-catalog.py  regenerates catalog.toml from the plugin's plugin.toml
 ```
-
-Pick a search mode, type a query and press Enter. Choose the monitor under **Apply to**, then click a photo.
-The photo on the selected monitor is outlined and labelled *Current wallpaper*.
-
-- **Full-size preview**: click (left or right) the expand icon under a photo. The photo zooms in over the whole
-  screen, uncropped, at its real pixel size, or scaled down only as far as needed to fit (the bar under it says
-  which). It starts from the thumbnail and sharpens once the full-resolution file has downloaded. **Set as
-  wallpaper** applies it to the monitor chosen under **Apply to**; click anywhere else to close and return to the
-  browser. (Noctalia's panels can't take right clicks on images, hence the small button.)
-
-- **Preview → On monitor** (monitor button in the preview bar): draws the target monitor in its real aspect ratio
-  with the photo filled the way Noctalia's wallpaper fill mode (`crop`, `fit`, `stretch`) will fill it, and says how
-  much gets cropped and whether it will be upscaled. When applying to all monitors, tabs above it switch monitors.
-  The preview button always opens the whole photo; double-click opens the crop editor.
-- **Click a photo** (either tab) to set it as wallpaper; **double-click** it to open the full-size preview in the
-  crop editor instead (nothing is applied until you press **Set as wallpaper** there).
-- **Preview → Edit image**: zoom (100%, where the photo exactly fills the monitor, up to 500%) and pan the photo inside the monitor's aspect
-  ratio: **drag the photo with the mouse** to move it and **scroll the wheel** to zoom in and out around the pointer,
-  or use the sliders under the monitor; the monitor shows the exact result live as you go. **Set as wallpaper** then
-  crops the downloaded original to the monitor's exact resolution (`immich_<id>_crop-<monitor>-….jpg` in the
-  download folder) and uses that file. **Apply to** at the top picks the monitor (or all monitors). Crops are per
-  monitor: with all monitors, use the **Crop for** buttons to crop each one (monitors you don't crop get the normal photo).
-  Needs Pillow (`python-pillow` on Arch, or `pip install pillow`).
-- **Upscale (Upscayl)**: the editor's second row upscales the photo with the [Upscayl](https://upscayl.org) app's
-  AI engine before you crop or apply. Click the model name to step through Upscayl's models (right-click goes back),
-  pick 2×, 3× or 4× (the scale the monitor needs at the current zoom is suggested), then **Upscale**. The editor then
-  works from the upscaled copy, saved in a hidden `.upscaled` folder next to the original and reused next time;
-  **Use original** switches back. Finds Upscayl as a Flatpak (`flatpak install flathub org.upscayl.Upscayl`), a
-  system package or `/opt/Upscayl`; set `UPSCAYL_BIN` to point at another `upscayl-bin`. Deleting a downloaded photo
-  or trashing one of your own also removes its upscaled copies.
-- **Tabs**: **My wallpapers** and **Immich library** sit at the very top of the browser. My wallpapers shows
-  **Wallpapers** (photos downloaded from Immich, marked **Local**: they live on this computer); the **Show system
-  wallpapers** switch adds your own wallpapers folder to the same list (favorites first), together with **Add images**.
-  **Favorites** shows the starred wallpapers from both. The same sorts as the library (Default = newest first,
-  Color from each thumbnail's average colour, Aspect ratio, Resolution, plus reverse) order the list after favorites.
-  The library's filters (colour, minimum resolution, aspect ratio, clear) work here too, on the local files.
-- **Favorites**: the star under a wallpaper (Wallpapers or System wallpapers, and on the monitor cards at the top)
-  marks it as a favorite inside the plugin only, separate from Immich favorites. **Favorites** in My wallpapers
-  shows the starred ones from both lists together. Deleting a downloaded wallpaper only removes the local files
-  (the original, its crops and upscaled copies), never the photo on the Immich server.
-- **System wallpapers** (the Show system wallpapers switch in My wallpapers): your own images (jpg, png, webp, bmp) from your Noctalia wallpaper folder, or the folder set
-  in **My Wallpapers Folder**; the Immich download folder, hidden folders and videos are left out, subfolders one
-  level deep are included. **Add images…** opens a file chooser (zenity, kdialog or yad) and copies the picked
-  images in. Click to set, double-click for the crop editor (crops go to a hidden `.crops` folder there), trash
-  button moves a file to the trash (asks first; not while in use).
-- **Wallpapers** (My wallpapers, marked Local): every photo saved in the download folder, newest first, one
-  tile per photo. Crops made in the preview are never listed separately: they belong to their photo's tile, which
-  always points at the original (re-downloaded if only crops are left). Click one to set the original right away,
-  open its full-size preview (crop editing works there too), favorite it, or delete it (asks first; removes the
-  original and its crops; photos in use as a wallpaper, or with a crop in use, can't be deleted). Shows the file count, total size and an
-  **Open folder** button.
-- **Now showing** (top of the panel) shows the current wallpaper of every monitor with the monitor's name and real
-  resolution (read from `hyprctl`, `wlr-randr` or `niri`, so fractional scaling is handled). Click a monitor to
-  apply new wallpapers to it only; click it again to go back to all monitors. Immich wallpapers get a star there: the
-  Downloaded favorite (plugin only), not the Immich heart.
-- **Unfavoriting asks first**: clicking a filled heart (library tile or preview) shows "Unfavorite?" with
-  confirm / cancel; favoriting is immediate.
-- **Favorites** (search row) limits every mode to photos favorited in Immich. The heart under each tile (and in the
-  full-size preview) favorites or unfavorites the photo in Immich itself; this needs `asset.update` on the API key.
-- **Filters** (row under the monitor picker):
-  - **Color**: click a swatch (red, orange, yellow, green, teal, blue, purple, pink, brown, white, grey, black) to show
-    only photos whose average color falls in that family; click it again, or the crossed-out palette, for any color.
-    The color comes from each photo's Immich thumbhash, so it reflects the overall tone of the photo.
-  - **Resolution**: at least 1920×1080, 2560×1440, 3440×1440, 4K, 5K, or at least your monitor's resolution.
-  - **Aspect ratio**: 16:9, 16:10, 21:9, 32:9, 3:2, 4:3, 1:1, 9:16, or the same shape as your monitor. An aspect ratio
-    filter overrides *Landscape Photos Only*, so 9:16 works.
-  - "My monitor" options follow the monitor chosen under **Apply to** (the largest monitor for *All monitors*).
-  - Immich cannot filter by these itself, so the helper scans up to 1,600 photos per batch and keeps the matches;
-    **Load more** scans further back.
-- **Sort** orders the loaded photos: *Default* (server order), *Color* (rainbow order of each photo's average color,
-  greyscale photos last), *Aspect ratio* (widest first) or *Resolution* (largest first). The button next to it
-  reverses the order. Sorting applies to the photos loaded so far; loading more re-sorts the list.
-- The **gear** opens the plugin's settings page: the connection details with a **Test connection** button
-  (✓ / ✗ plus a notification), and an **Albums** list. Turning an album off hides its photos everywhere: search,
-  Recent, Random, the bar's random wallpaper and the album picker. A photo that is also in a visible album is hidden
-  too. Nothing changes in Immich. The grid refreshes when you go back.
-
-Right-clicking the bar widget sets a random photo on every monitor.
-
-## Requirements
-
-- `python3` (standard library only), which runs `scripts/immich.py` to talk to the Immich API.
-
-## Settings
-
-| Setting | Description |
-| --- | --- |
-| Server URL | Immich address, e.g. `https://photos.example.com` |
-| API Key | Immich API key |
-| Allow Self-Signed Certificates | Skip TLS verification |
-| Download Directory | Where chosen photos are saved; empty = `~/Pictures/Immich-Wallpapers` (downloads from the old default, `<wallpaper folder>/Immich`, are moved there once on update) |
-| Image Quality | Original file, converted full-size JPEG, or preview (~1440 px) |
-| Landscape Photos Only | Hide portrait photos |
-| Minimum Width | Hide photos narrower than this (pixels, 0 = off) |
-| Results Per Page | Photos fetched per page |
-| Close Panel After Applying | Close the browser after setting a wallpaper |
-
-## IPC
-
-```sh
-noctalia msg plugin ryuo/immich-wallpapers:service all random              # same random photo on all monitors
-noctalia msg plugin ryuo/immich-wallpapers:service all random-per-monitor  # a different photo per monitor
-noctalia msg plugin ryuo/immich-wallpapers:service all test-connection     # test the server connection
-noctalia msg plugin ryuo/immich-wallpapers:service all toggle              # open/close the browser
-```
-
-## Notes
-
-- Network: only your Immich server is contacted.
-- Random photos (bar right-click, IPC) honor the panel's Favorites toggle and hidden albums.
-- Hidden albums: Immich search cannot exclude albums, so the helper fetches each hidden album's photo list once and
-  caches it in `~/.cache/noctalia/immich-wallpapers/albums`; it is fetched again only when the album changes.
-- Panel choices (mode, query, album, monitor, Favorites, filters, sort, hidden albums) are kept in `ui-state.json` in the
-  plugin's data directory.
-- Files: chosen photos are saved as `immich_<asset-id>.<ext>` in the download directory and reused afterwards.
-  Thumbnails are cached in `~/.cache/noctalia/immich-wallpapers/thumbs`; full-size previews in `…/full` (the 30 most
-  recently viewed are kept; photos already in your download folder are reused, not downloaded again).
-- The connection settings are written to `connection.json` in the plugin's data directory
-  (`~/.local/state/noctalia/plugins/data/…`) so the API key is never passed on a command line.
