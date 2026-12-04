@@ -35,6 +35,10 @@ Noctalia then keeps the plugin up to date by itself. Prefer a one-off install? D
 [release](https://github.com/DragonBlood0/Immich-Wallpaper-Noctalia-Plugin/releases), extract it and run
 `./install.sh`.
 
+**After installing**, connect it to Immich: create an API key and enter your server URL and key in the plugin's
+settings. Step-by-step guide, including the exact API key permissions:
+[Setting up](immich-wallpapers/README.md#setting-up).
+
 Full documentation (setup, usage, settings, manual install): [immich-wallpapers/README.md](immich-wallpapers/README.md).
 Changes: [immich-wallpapers/CHANGELOG.md](immich-wallpapers/CHANGELOG.md).
 
