@@ -1,0 +1,301 @@
+{
+  "title": "Immich Wallpapers",
+  "widget_tooltip": "Immich Wallpapers — right-click for a random photo",
+  "all_monitors": "All monitors",
+  "apply_to": "Apply to",
+  "applying": "Applying…",
+  "current": "Current wallpaper",
+  "search": "Search",
+  "shuffle": "Shuffle",
+  "searching": "Searching…",
+  "loading_more": "Loading…",
+  "load_more": "Load more",
+  "result_count": "{count} photos",
+  "refresh": "Refresh",
+  "settings_button": "Settings",
+  "open_settings": "Open settings",
+  "album_placeholder": "Choose an album",
+  "albums_loading": "Loading albums…",
+  "modes": {
+    "smart": "Smart search",
+    "filename": "File name",
+    "album": "Album",
+    "recent": "Recent",
+    "random": "Random"
+  },
+  "placeholders": {
+    "smart": "Describe the photo, e.g. \"mountains at sunset\"",
+    "filename": "Part of a file name, e.g. IMG_2024",
+    "album": "",
+    "recent": "No search text needed",
+    "random": "No search text needed"
+  },
+  "status": {
+    "unconfigured": "Not configured",
+    "connecting": "Connecting…",
+    "connected": "{user} · Immich v{version}",
+    "connected_no_user": "Connected · Immich v{version}"
+  },
+  "empty": {
+    "unconfigured": "Add your Immich server URL and API key in the plugin settings to get started.",
+    "no_results": "No matching photos found.",
+    "hint": "Search your Immich library to find a wallpaper.",
+    "all_filtered": "{count} photos were hidden because they are portrait or narrower than the minimum width. Turn off \"Landscape Photos Only\" or lower \"Minimum Width\" in the plugin settings to see them.",
+    "no_filter_match": "No photos match the selected color, resolution or aspect ratio ({count} photos checked). Try another filter or press Load more to search further back.",
+    "hidden_albums": "No photos to show: the {count} photos checked are all in hidden albums or filtered out. Show some albums again in Settings, or press Load more to search further back."
+  },
+  "errors": {
+    "not_configured": "Set the Immich server URL and API key in the plugin settings.",
+    "need_query": "Type something to search for.",
+    "need_album": "Choose an album.",
+    "random_empty": "No suitable photos found.",
+    "apply_failed": "Could not set wallpaper: {error}",
+    "timeout": "The Immich request timed out.",
+    "helper_output": "The Immich helper returned invalid output.",
+    "helper_exit": "The Immich helper exited with code {code}.",
+    "helper_start": "Could not start python3.",
+    "favorite_failed": "Could not update the favorite: {error}. The API key needs the asset.update permission.",
+    "crop_failed": "Could not crop the photo: {error}"
+  },
+  "settings": {
+    "server_url": {
+      "label": "Server URL",
+      "description": "The address you open Immich at, e.g. https://photos.example.com"
+    },
+    "api_key": {
+      "label": "API Key",
+      "description": "Create one in Immich under Account Settings → API Keys (needs asset.read, asset.view, asset.download, album.read; asset.update for the favorite button)"
+    },
+    "insecure_tls": {
+      "label": "Allow Self-Signed Certificates",
+      "description": "Skip TLS certificate verification. Only use for a server you trust"
+    },
+    "download_dir": {
+      "label": "Download Directory",
+      "description": "Where selected photos are saved; empty uses ~/Pictures/Immich-Wallpapers"
+    },
+    "quality": {
+      "label": "Image Quality",
+      "description": "HEIC/RAW originals automatically fall back to Immich's converted JPEG",
+      "options": {
+        "original": "Original file",
+        "fullsize": "Full-size (converted)",
+        "preview": "Preview (~1440px, fast)"
+      }
+    },
+    "landscape_only": {
+      "label": "Landscape Photos Only",
+      "description": "Hide portrait photos from results"
+    },
+    "min_width": {
+      "label": "Minimum Width",
+      "description": "Hide photos narrower than this many pixels (0 = no limit)"
+    },
+    "page_size": {
+      "label": "Results Per Page",
+      "description": "How many photos to load at a time"
+    },
+    "close_on_apply": {
+      "label": "Close Panel After Applying",
+      "description": "Close the browser as soon as a wallpaper is set"
+    },
+    "glyph": {
+      "label": "Bar Glyph"
+    },
+    "my_wallpapers_dir": {
+      "label": "My Wallpapers Folder",
+      "description": "Folder shown in the My wallpapers tab (and where Add images copies to); empty uses your Noctalia wallpaper folder"
+    }
+  },
+  "result_count_hidden": "{count} photos ({hidden} checked and filtered out)",
+  "test": {
+    "title": "Immich connection",
+    "ok": "Connected: {status}",
+    "failed": "Connection failed: {error}"
+  },
+  "connection": {
+    "open": "Connection",
+    "title": "Connection",
+    "back": "Back",
+    "server": "Server URL",
+    "api_key": "API key",
+    "tls": "Certificates",
+    "tls_verified": "Verified",
+    "tls_insecure": "Self-signed allowed (not verified)",
+    "not_set": "Not set",
+    "test": "Test connection",
+    "testing": "Testing…",
+    "untested": "Not tested yet",
+    "ok": "Connected",
+    "failed": "Connection failed",
+    "checked_at": "Checked at {time}",
+    "edit_hint": "Server URL, API key and certificate options are edited in Noctalia's plugin settings.",
+    "edit": "Edit in Noctalia settings"
+  },
+  "favorites_only": "Favorites",
+  "favorites_only_tooltip": "Only show photos you favorited in Immich",
+  "sort": {
+    "label": "Sort",
+    "normal": "Reverse order",
+    "reversed": "Back to normal order",
+    "options": {
+      "default": "Default",
+      "color": "Color",
+      "aspect": "Aspect ratio",
+      "resolution": "Resolution"
+    }
+  },
+  "settings_page": {
+    "open": "Settings",
+    "title": "Settings"
+  },
+  "albums": {
+    "title": "Albums",
+    "description": "Turn an album off to hide its photos everywhere in the browser (search, recent, random and the album picker). Photos that are also in a visible album are hidden too. Nothing changes in Immich.",
+    "photo_count": "{count} photos",
+    "shown_count": "{shown} of {total} shown",
+    "show_all": "Show all",
+    "hide_all": "Hide all",
+    "reload": "Reload albums",
+    "none": "No albums found."
+  },
+  "colors": {
+    "red": "Red",
+    "orange": "Orange",
+    "yellow": "Yellow",
+    "green": "Green",
+    "teal": "Teal",
+    "blue": "Blue",
+    "purple": "Purple",
+    "pink": "Pink",
+    "brown": "Brown",
+    "white": "White",
+    "grey": "Grey",
+    "black": "Black"
+  },
+  "filters": {
+    "color_any": "Any color",
+    "clear": "Clear filters",
+    "resolution": {
+      "any": "Any resolution",
+      "monitor": "≥ My monitor ({size})",
+      "fhd": "≥ 1920×1080",
+      "qhd": "≥ 2560×1440",
+      "uwqhd": "≥ 3440×1440",
+      "4k": "≥ 3840×2160 (4K)",
+      "5k": "≥ 5120×2880 (5K)"
+    },
+    "aspect": {
+      "any": "Any aspect ratio",
+      "monitor": "Match monitor ({size})"
+    }
+  },
+  "preview": {
+    "open": "View full size (left or right click)",
+    "loading": "Loading full resolution…",
+    "actual_size": "Actual size",
+    "scaled": "Scaled to {percent}% to fit the screen",
+    "failed": "Could not load the full-resolution photo",
+    "apply": "Set as wallpaper · {target}",
+    "close": "Close (or click anywhere)",
+    "view_photo": "Show the photo",
+    "view_monitor": "Show how it fits the monitor"
+  },
+  "favorite": {
+    "add": "Add to Immich favorites",
+    "remove": "Remove from Immich favorites",
+    "confirm": "Remove this photo from your Immich favorites?",
+    "confirm_short": "Unfavorite?",
+    "confirm_yes": "Unfavorite",
+    "confirm_no": "Cancel"
+  },
+  "now_showing": {
+    "none": "No wallpaper",
+    "immich_photo": "Immich photo",
+    "select": "Apply new wallpapers to {monitor} only (click again for all monitors)"
+  },
+  "fit": {
+    "exact": "Fills the screen exactly",
+    "crop_sides": "{percent}% cropped from the sides",
+    "crop_top_bottom": "{percent}% cropped from top and bottom",
+    "bars_top_bottom": "Bars above and below",
+    "bars_sides": "Bars on the sides",
+    "stretched": "Stretched {percent}% out of shape",
+    "approx": "approximate for fill mode \"{mode}\"",
+    "upscaled": "upscaled {factor}×, may look soft"
+  },
+  "edit": {
+    "open": "Edit image",
+    "edited": "Edited",
+    "tooltip": "Crop, move, zoom or upscale the photo for this monitor before applying",
+    "zoom_in": "Zoom in",
+    "zoom_out": "Zoom out",
+    "center": "Center",
+    "reset": "Reset",
+    "done": "Done",
+    "status": "Custom crop · {zoom}%",
+    "apply_to": "Apply to",
+    "crop_for": "Crop for"
+  },
+  "tabs": {
+    "library": "Immich library",
+    "downloaded": "Downloaded",
+    "downloaded_count": "Downloaded ({count})",
+    "mine": "My wallpapers",
+    "mine_count": "My wallpapers ({count})"
+  },
+  "downloaded": {
+    "loading": "Looking for downloaded wallpapers…",
+    "empty": "No downloaded wallpapers yet. Photos you set as wallpaper are saved here.",
+    "summary": "{count} photos · {size}",
+    "open_folder": "Open folder",
+    "on": "On {monitors}",
+    "in_use": "In use as wallpaper (or a crop of it is), can't delete",
+    "delete": "Delete this photo (and any crops of it)",
+    "confirm_delete": "Delete?",
+    "delete_failed": "Could not delete: {error}",
+    "star": "Add to favorites (only in this plugin, not Immich)",
+    "unstar": "Remove from favorites",
+    "stars_only": "Favorites",
+    "stars_only_tooltip": "Only show starred wallpapers, from both Wallpapers and System wallpapers",
+    "no_stars": "No favorites yet. Click the star under a wallpaper to add it."
+  },
+  "mine": {
+    "loading": "Looking for your wallpapers…",
+    "empty": "No wallpapers of your own yet. Add images, or copy them into the folder.",
+    "add": "Add images…",
+    "summary": "{count} images · {size}",
+    "folder_hint": "{dir}  (the Immich download folder and videos are left out)",
+    "imported": "Added {count} wallpaper(s) to My wallpapers",
+    "import_failed": "Could not add images: {error}",
+    "trash": "Move to trash",
+    "confirm_trash": "Trash?",
+    "in_use": "In use as wallpaper, can't remove",
+    "trash_failed": "Could not move to trash: {error}",
+    "view_downloaded": "Downloaded from Immich ({count})",
+    "view_system": "System wallpapers ({count})",
+    "title_local": "Wallpapers",
+    "title_system": "System wallpapers",
+    "title_favorites": "Favorites",
+    "local_badge": "Local",
+    "local_tooltip": "Saved on this computer (downloaded from Immich, plus your system wallpapers when shown); deleting downloads here never touches Immich",
+    "system_toggle": "Show system wallpapers",
+    "system_toggle_tooltip": "Show your own wallpapers folder instead of the wallpapers downloaded from Immich",
+    "open_system_folder": "Open the system wallpapers folder",
+    "no_filter_match": "No wallpapers match these filters ({count} hidden). Change or clear the filters.",
+    "summary_filtered": "{shown} of {count} photos · {size}"
+  },
+  "upscale": {
+    "title": "Upscale",
+    "checking": "Looking for Upscayl…",
+    "missing": "Install the Upscayl app to upscale photos here (flatpak install flathub org.upscayl.Upscayl)",
+    "suggested": "· suggested",
+    "button": "Upscale",
+    "working": "Upscaling…",
+    "wait": "Upscayl is working, this can take a minute",
+    "done": "Using {scale}× {model} · {width} × {height}",
+    "original": "Use original",
+    "model_tooltip": "Upscayl model {index} of {count}: click for the next, right-click for the previous"
+  },
+  "migrated": "Moved {count} downloaded wallpaper files to {dir} (the new default download folder)"
+}

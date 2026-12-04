@@ -1,0 +1,129 @@
+id = "ryuo/immich-wallpapers"
+name = "Immich Wallpapers"
+version = "1.21.0"
+plugin_api = 40
+author = "ryuo"
+license = "MIT"
+dependencies = ["python3"]
+tags = ["wallpaper"]
+icon = "photo"
+description = "Search your Immich photo library (smart search, file name, albums, favorites) and set photos as wallpaper on any monitor."
+
+[[setting]]
+key = "server_url"
+type = "string"
+label_key = "settings.server_url.label"
+description_key = "settings.server_url.description"
+default = ""
+
+[[setting]]
+key = "api_key"
+type = "string"
+label_key = "settings.api_key.label"
+description_key = "settings.api_key.description"
+default = ""
+
+[[setting]]
+key = "insecure_tls"
+type = "bool"
+label_key = "settings.insecure_tls.label"
+description_key = "settings.insecure_tls.description"
+default = false
+
+[[setting]]
+key = "download_dir"
+type = "folder"
+label_key = "settings.download_dir.label"
+description_key = "settings.download_dir.description"
+default = ""
+
+[[setting]]
+key = "my_wallpapers_dir"
+type = "folder"
+label_key = "settings.my_wallpapers_dir.label"
+description_key = "settings.my_wallpapers_dir.description"
+default = ""
+
+[[setting]]
+key = "quality"
+type = "select"
+label_key = "settings.quality.label"
+description_key = "settings.quality.description"
+default = "original"
+options = [
+  { value = "original", label_key = "settings.quality.options.original" },
+  { value = "fullsize", label_key = "settings.quality.options.fullsize" },
+  { value = "preview", label_key = "settings.quality.options.preview" },
+]
+
+[[setting]]
+key = "landscape_only"
+type = "bool"
+label_key = "settings.landscape_only.label"
+description_key = "settings.landscape_only.description"
+default = true
+
+[[setting]]
+key = "min_width"
+type = "int"
+label_key = "settings.min_width.label"
+description_key = "settings.min_width.description"
+default = 0
+min = 0
+max = 16000
+step = 160
+
+[[setting]]
+key = "page_size"
+type = "int"
+label_key = "settings.page_size.label"
+description_key = "settings.page_size.description"
+default = 40
+min = 8
+max = 200
+step = 8
+
+[[setting]]
+key = "close_on_apply"
+type = "bool"
+label_key = "settings.close_on_apply.label"
+description_key = "settings.close_on_apply.description"
+default = false
+
+# Search-and-apply browser. Open it with:
+#   noctalia msg panel-toggle ryuo/immich-wallpapers:browser
+[[panel]]
+id = "browser"
+entry = "panel.luau"
+width = 900
+height = 860
+placement = "attached"
+position = "auto"
+
+# Bar button: left click opens the browser, right click sets a random photo.
+[[widget]]
+id = "immich"
+entry = "widget.luau"
+
+  [[widget.setting]]
+  key = "glyph"
+  type = "glyph"
+  label_key = "settings.glyph.label"
+  default = "photo"
+
+# Full-screen photo preview, opened from the expand button on a tile.
+[[layer]]
+id = "preview"
+entry = "preview.luau"
+layer = "overlay"
+anchors = ["top", "bottom", "left", "right"]
+exclusive_zone = -1
+keyboard = "none"
+output = "focused"
+
+# Headless entry for IPC:
+#   noctalia msg plugin ryuo/immich-wallpapers:service all random
+#   noctalia msg plugin ryuo/immich-wallpapers:service all random-per-monitor
+[[service]]
+id = "service"
+entry = "service.luau"

@@ -1,0 +1,487 @@
+--!nonstrict
+-- Shared helpers for the Immich Wallpapers entries (panel, bar widget, service).
+--
+-- All Immich traffic goes through scripts/immich.py. The connection settings are
+-- written to a JSON file in the plugin's private data directory and passed to the
+-- helper with --config, so the API key never shows up in a process argv.
+
+local M = {}
+
+M.ALL_OUTPUTS = "__all__"
+M.HELPER_TIMEOUT_MS = 60000
+
+local function tr(key, subst)
+  return noctalia.tr(key, subst)
+end
+M.tr = tr
+
+local function configString(key)
+  local value = noctalia.getConfig(key)
+  if type(value) == "string" then
+    return noctalia.string.trim(value)
+  end
+  return ""
+end
+
+function M.configured()
+  return configString("server_url") ~= "" and configString("api_key") ~= ""
+end
+
+function M.cacheDir()
+  local base = noctalia.getenv("XDG_CACHE_HOME")
+  if base == nil or base == "" then
+    base = (noctalia.getenv("HOME") or "") .. "/.cache"
+  end
+  return base .. "/noctalia/immich-wallpapers"
+end
+
+M.DEFAULT_DOWNLOAD_DIR = "~/Pictures/Immich-Wallpapers"
+
+function M.downloadDir()
+  local dir = configString("download_dir")
+  if dir ~= "" then
+    return noctalia.expandPath(dir)
+  end
+  return noctalia.expandPath(M.DEFAULT_DOWNLOAD_DIR)
+end
+
+-- Where downloads went by default before 1.21 (an "Immich" folder inside the
+-- Noctalia wallpaper folder); the service moves them to the new default once.
+function M.legacyDownloadDir()
+  local wallpaperDir = noctalia.wallpaperDirectory()
+  if type(wallpaperDir) == "string" and wallpaperDir ~= "" then
+    return noctalia.expandPath(wallpaperDir) .. "/Immich"
+  end
+  return noctalia.expandPath("~/Pictures/Wallpapers/Immich")
+end
+
+-- "My wallpapers": the user's own images. Defaults to Noctalia's wallpaper folder
+-- (the Immich download folder inside it is left out of the tab).
+function M.myDir()
+  local dir = configString("my_wallpapers_dir")
+  if dir ~= "" then
+    return noctalia.expandPath(dir)
+  end
+  local wallpaperDir = noctalia.wallpaperDirectory()
+  if type(wallpaperDir) == "string" and wallpaperDir ~= "" then
+    return noctalia.expandPath(wallpaperDir)
+  end
+  return noctalia.expandPath("~/Pictures/Wallpapers")
+end
+
+local function writeConnectionFile()
+  local dataDir, err = noctalia.pluginDataDir()
+  if dataDir == nil then
+    return nil, err or "no plugin data directory"
+  end
+  local body = noctalia.json.encode({
+    url = configString("server_url"),
+    apiKey = configString("api_key"),
+    insecure = noctalia.getConfig("insecure_tls") == true,
+    cacheDir = M.cacheDir(),
+  })
+  local path = dataDir .. "/connection.json"
+  local ok, werr = noctalia.writeFile(path, body)
+  if not ok then
+    return nil, werr
+  end
+  return path
+end
+
+-- Runs the helper with `args` and calls onDone(data). data is the decoded JSON
+-- object; on any failure it carries an `error` string.
+function M.runHelper(args, onDone, timeoutMs)
+  local configPath, err = writeConnectionFile()
+  if configPath == nil then
+    onDone({ error = tostring(err) })
+    return
+  end
+  local argv = { "python3", noctalia.pluginDir() .. "/scripts/immich.py", "--config", configPath }
+  for _, a in ipairs(args) do
+    table.insert(argv, tostring(a))
+  end
+  local started = noctalia.runAsync(argv, function(res)
+    if res.timedOut then
+      onDone({ error = tr("errors.timeout") })
+      return
+    end
+    local data = noctalia.json.decode(res.stdout or "")
+    if type(data) ~= "table" then
+      local detail = noctalia.string.trim(res.stderr or "")
+      if detail == "" then
+        detail = tr("errors.helper_output")
+      end
+      onDone({ error = string.sub(detail, 1, 300) })
+      return
+    end
+    if res.exitCode ~= 0 and data.error == nil then
+      data.error = tr("errors.helper_exit", { code = res.exitCode })
+    end
+    onDone(data)
+  end, timeoutMs or M.HELPER_TIMEOUT_MS)
+  if not started then
+    onDone({ error = tr("errors.helper_start") })
+  end
+end
+
+-- Like runHelper, for jobs that can run longer than Noctalia lets runAsync wait
+-- (upscaling, the file chooser, the live crop stream): the helper runs detached
+-- and writes its answer to a file, which is checked every `pollMs`.
+local jobSeq = 0
+function M.runHelperDetached(args, onDone, pollMs)
+  local configPath, err = writeConnectionFile()
+  local dataDir = noctalia.pluginDataDir()
+  if configPath == nil or dataDir == nil then
+    onDone({ error = tostring(err or "no data folder") })
+    return
+  end
+  jobSeq += 1
+  local resultPath = `{dataDir}/job-{args[1]}-{noctalia.nowMs()}-{jobSeq}.json`
+  local argv = {
+    "setsid", "-f", "sh", "-c", 'exec "$@" </dev/null >/dev/null 2>&1', "sh",
+    "python3", noctalia.pluginDir() .. "/scripts/immich.py", "--config", configPath, "--output", resultPath,
+  }
+  for _, a in ipairs(args) do
+    table.insert(argv, tostring(a))
+  end
+  local interval = string.format("%.2f", (pollMs or 500) / 1000)
+  local function poll()
+    if noctalia.fileExists(resultPath) then
+      local data = noctalia.json.decode(noctalia.readFile(resultPath) or "")
+      noctalia.runAsync({ "rm", "-f", resultPath }, function(_res) end, 5000)
+      onDone(if type(data) == "table" then data else { error = tr("errors.helper_output") })
+      return
+    end
+    noctalia.runAsync({ "sleep", interval }, function(_res)
+      poll()
+    end, 10000)
+  end
+  local started = noctalia.runAsync(argv, function(res)
+    if res.exitCode ~= 0 then
+      onDone({ error = tr("errors.helper_start") })
+      return
+    end
+    poll()
+  end, 10000)
+  if not started then
+    onDone({ error = tr("errors.helper_start") })
+  end
+end
+
+-- filters (optional): { color = "blue", aspect = 1.7778, aspectTol = 0.04,
+--                       minResW = 1920, minResH = 1080, excludeAlbums = { ids } }
+function M.searchArgs(mode, query, albumId, page, favoritesOnly, filters)
+  local size = noctalia.getConfig("page_size")
+  local minWidth = noctalia.getConfig("min_width")
+  local args = {
+    "search",
+    "--mode", mode,
+    "--query", query or "",
+    "--album", if mode == "album" then (albumId or "") else "",
+    "--page", tostring(page or 1),
+    "--size", tostring(type(size) == "number" and size or 40),
+    "--min-width", tostring(type(minWidth) == "number" and minWidth or 0),
+  }
+  if noctalia.getConfig("landscape_only") ~= false then
+    table.insert(args, "--landscape")
+  end
+  if favoritesOnly then
+    table.insert(args, "--favorites")
+  end
+  if type(filters) == "table" then
+    if type(filters.color) == "string" and filters.color ~= "" then
+      table.insert(args, "--color")
+      table.insert(args, filters.color)
+    end
+    if type(filters.aspect) == "number" and filters.aspect > 0 then
+      table.insert(args, "--aspect")
+      table.insert(args, string.format("%.4f", filters.aspect))
+      table.insert(args, "--aspect-tol")
+      table.insert(args, string.format("%.3f", filters.aspectTol or 0.04))
+    end
+    if type(filters.excludeAlbums) == "table" and #filters.excludeAlbums > 0 then
+      table.insert(args, "--exclude-albums")
+      table.insert(args, table.concat(filters.excludeAlbums, ","))
+    end
+    if (filters.minResW or 0) > 0 or (filters.minResH or 0) > 0 then
+      table.insert(args, "--min-res-w")
+      table.insert(args, tostring(math.floor(filters.minResW or 0)))
+      table.insert(args, "--min-res-h")
+      table.insert(args, tostring(math.floor(filters.minResH or 0)))
+    end
+  end
+  return args
+end
+
+-- Pixel size of an output (post-rotation, scale applied).
+-- Real pixel sizes reported by the compositor (helper "modes"), by connector.
+-- Noctalia only gives plugins the logical size and an integer scale, which is wrong
+-- with fractional scaling (2048×1536 at 1.6 would read as 1280×960 × 2).
+M.modes = {}
+
+-- Refreshes M.modes; onDone() runs when done (also when the lookup failed).
+function M.loadModes(onDone)
+  M.runHelper({ "modes" }, function(data)
+    if type(data.modes) == "table" then
+      M.modes = data.modes
+    end
+    if onDone then
+      onDone()
+    end
+  end)
+end
+
+function M.outputPixelSize(output)
+  local mode = M.modes[output.name]
+  if type(mode) == "table" and (tonumber(mode.width) or 0) > 0 and (tonumber(mode.height) or 0) > 0 then
+    return tonumber(mode.width), tonumber(mode.height)
+  end
+  local w = output.pixelWidth
+  local h = output.pixelHeight
+  if type(w) ~= "number" or w <= 0 or type(h) ~= "number" or h <= 0 then
+    local scale = output.scaleFactor or output.scale or 1
+    w = math.floor((output.width or 0) * scale + 0.5)
+    h = math.floor((output.height or 0) * scale + 0.5)
+  end
+  return w, h
+end
+
+-- The output a "match my monitor" filter refers to: the chosen one, or the
+-- largest when applying to all monitors.
+function M.referenceOutput(target)
+  local best, bestArea = nil, -1
+  for _, output in ipairs(M.outputs()) do
+    if output.name == target then
+      return output
+    end
+    local w, h = M.outputPixelSize(output)
+    if w * h > bestArea then
+      best, bestArea = output, w * h
+    end
+  end
+  return best
+end
+
+-- ── Connection test ─────────────────────────────────────────────────────────
+
+-- Full-resolution copy for the preview overlay: reuses the wallpaper folder when the
+-- photo was applied before, otherwise caches it (the 30 most recently viewed are kept).
+function M.previewDir()
+  return M.cacheDir() .. "/full"
+end
+
+function M.fetchFull(assetId, onDone)
+  local quality = noctalia.getConfig("quality")
+  if type(quality) ~= "string" or quality == "" then
+    quality = "original"
+  end
+  M.runHelper({
+    "download", "--id", assetId, "--dest-dir", M.previewDir(), "--quality", quality,
+    "--reuse-dir", M.downloadDir(), "--keep", "30",
+  }, onDone)
+end
+
+-- Human-readable status for a successful ping result.
+function M.connectedText(data)
+  local version = if type(data.version) == "string" and data.version ~= "" then data.version else "?"
+  if type(data.user) == "string" and data.user ~= "" then
+    return tr("status.connected", { user = data.user, version = version })
+  end
+  return tr("status.connected_no_user", { version = version })
+end
+
+-- Pings the server. onDone(ok, text) gets a status line; with notify = true the
+-- result is also shown as a notification.
+function M.testConnection(notify, onDone)
+  if not M.configured() then
+    local text = tr("errors.not_configured")
+    if notify then
+      noctalia.notifyError(tr("test.title"), text)
+    end
+    if onDone then
+      onDone(false, text)
+    end
+    return
+  end
+  M.runHelper({ "ping" }, function(data)
+    local ok = data.error == nil
+    local text = if ok then M.connectedText(data) else data.error
+    if notify then
+      if ok then
+        noctalia.notify(tr("test.title"), tr("test.ok", { status = text }))
+      else
+        noctalia.notifyError(tr("test.title"), tr("test.failed", { error = text }))
+      end
+    end
+    if onDone then
+      onDone(ok, text)
+    end
+  end)
+end
+
+-- ── Outputs / wallpaper ─────────────────────────────────────────────────────
+
+function M.outputs()
+  local list = noctalia.outputs() or {}
+  table.sort(list, function(a, b)
+    if a.x ~= b.x then
+      return a.x < b.x
+    end
+    return a.name < b.name
+  end)
+  return list
+end
+
+local function assetIdFromPath(path)
+  if type(path) ~= "string" then
+    return nil
+  end
+  -- immich_<id>.jpg, or a crop made in the preview: immich_<id>_crop-<monitor>-….jpg
+  return string.match(path, "immich_([%w%-]+)[^/]*%.%w+$")
+end
+
+M.assetIdFromPath = assetIdFromPath
+
+-- Immich asset id shown on `target` (a connector, or ALL_OUTPUTS when every output
+-- shows the same Immich photo); nil otherwise. getPath(connector) defaults to
+-- noctalia.wallpaperPath.
+function M.currentAssetId(target, getPath)
+  getPath = getPath or noctalia.wallpaperPath
+  if target ~= M.ALL_OUTPUTS then
+    return assetIdFromPath(getPath(target))
+  end
+  local id = nil
+  for i, output in ipairs(M.outputs()) do
+    local this = assetIdFromPath(getPath(output.name))
+    if this == nil or (i > 1 and this ~= id) then
+      return nil
+    end
+    id = this
+  end
+  return id
+end
+
+function M.setWallpaper(path, target)
+  if target == nil or target == M.ALL_OUTPUTS then
+    noctalia.setWallpaper(path)
+  else
+    noctalia.setWallpaper(target, path)
+  end
+end
+
+-- Downloads (or reuses) the asset into the wallpaper folder. onDone(data) gets the
+-- helper result ({ path } or { error }).
+function M.downloadAsset(assetId, onDone)
+  local quality = noctalia.getConfig("quality")
+  if type(quality) ~= "string" or quality == "" then
+    quality = "original"
+  end
+  M.runHelper({ "download", "--id", assetId, "--dest-dir", M.downloadDir(), "--quality", quality }, onDone)
+end
+
+-- Downloads (or reuses) the asset and sets it as wallpaper. onDone(ok, err, path).
+function M.applyAsset(assetId, target, onDone)
+  M.downloadAsset(assetId, function(data)
+    if data.error ~= nil then
+      noctalia.notifyError(tr("title"), tr("errors.apply_failed", { error = data.error }))
+      if onDone then
+        onDone(false, data.error)
+      end
+      return
+    end
+    M.setWallpaper(data.path, target)
+    if onDone then
+      onDone(true, nil, data.path)
+    end
+  end)
+end
+
+-- Favorites / unfavorites the asset in Immich. onDone(ok, favorite) gets the
+-- server's resulting state. On success the change is published in shared state
+-- "favoriteChanged" so the panel and the preview stay in sync.
+function M.setFavorite(assetId, value, onDone)
+  M.runHelper({ "favorite", "--id", assetId, "--value", if value then "true" else "false" }, function(data)
+    if data.error ~= nil then
+      noctalia.notifyError(tr("title"), tr("errors.favorite_failed", { error = data.error }))
+      if onDone then
+        onDone(false, not value)
+      end
+      return
+    end
+    local favorite = data.favorite == true
+    noctalia.state.set("favoriteChanged", { id = assetId, favorite = favorite, at = os.clock() })
+    if onDone then
+      onDone(true, favorite)
+    end
+  end)
+end
+
+-- Random photo(s): one for every output, or a different one per output.
+function M.applyRandom(perOutput)
+  if not M.configured() then
+    noctalia.notifyError(tr("title"), tr("errors.not_configured"))
+    return
+  end
+  local outputs = M.outputs()
+  local want = perOutput and math.max(1, #outputs) or 1
+  -- Respect the panel's "Favorites only" toggle and hidden albums.
+  local saved = M.loadUiState()
+  local hidden = if type(saved.hiddenAlbums) == "table" then saved.hiddenAlbums else {}
+  local args = M.searchArgs("random", "", "", 1, saved.favoritesOnly == true, { excludeAlbums = hidden })
+  -- override the page size: a few spares in case some are filtered out
+  for i, a in ipairs(args) do
+    if a == "--size" then
+      args[i + 1] = tostring(math.max(10, want * 4))
+    end
+  end
+  M.runHelper(args, function(data)
+    if data.error ~= nil then
+      noctalia.notifyError(tr("title"), data.error)
+      return
+    end
+    local items = data.items or {}
+    if #items == 0 then
+      noctalia.notifyError(tr("title"), tr("errors.random_empty"))
+      return
+    end
+    if not perOutput or #outputs == 0 then
+      M.applyAsset(items[1].id, M.ALL_OUTPUTS)
+      return
+    end
+    for i, output in ipairs(outputs) do
+      M.applyAsset(items[((i - 1) % #items) + 1].id, output.name)
+    end
+  end)
+end
+
+-- ── Persisted panel state (mode, query, album, target output) ───────────────
+
+local function uiStatePath()
+  local dataDir = noctalia.pluginDataDir()
+  if dataDir == nil then
+    return nil
+  end
+  return dataDir .. "/ui-state.json"
+end
+
+function M.loadUiState()
+  local path = uiStatePath()
+  if path == nil or not noctalia.fileExists(path) then
+    return {}
+  end
+  local text = noctalia.readFile(path)
+  local data = text and noctalia.json.decode(text)
+  if type(data) == "table" then
+    return data
+  end
+  return {}
+end
+
+function M.saveUiState(state)
+  local path = uiStatePath()
+  if path ~= nil then
+    noctalia.writeFile(path, noctalia.json.encode(state) or "{}")
+  end
+end
+
+return M
