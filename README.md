@@ -42,19 +42,21 @@ Then set it up:
 
 Everything `install.sh` does can be done by hand. No root access is needed.
 
-1. **Get the plugin.** Download the latest `.tar.gz` or `.zip` from the [Releases](../../releases) page and extract
-   it, or clone this repository:
+1. **Download the release.** Open the [Releases](../../releases) page, download
+   `immich-wallpapers-<version>.tar.gz` (or the `.zip`) from the latest release, and extract it:
 
    ```sh
-   git clone https://github.com/DragonBlood0/Immich-Wallpaler-Noctalia-Plugin.git immich-wallpapers
+   cd ~/Downloads
+   tar -xzf immich-wallpapers-<version>.tar.gz     # or: unzip immich-wallpapers-<version>.zip
    ```
+
+   This gives you an `immich-wallpapers` folder. You don't need to clone this repository.
 
 2. **Copy it into a plugins folder.** Any folder works; this is the one the script uses:
 
    ```sh
    mkdir -p ~/.local/share/noctalia/local-plugins
    cp -r immich-wallpapers ~/.local/share/noctalia/local-plugins/
-   rm -rf ~/.local/share/noctalia/local-plugins/immich-wallpapers/.git   # only if you cloned
    chmod +x ~/.local/share/noctalia/local-plugins/immich-wallpapers/scripts/immich.py
    ```
 
@@ -81,7 +83,7 @@ Everything `install.sh` does can be done by hand. No root access is needed.
 
 5. **Set it up** as in steps 1 to 3 of the quick install above (API key, server URL, bar widget).
 
-To update manually, replace the files in the plugin folder with the new version (your settings live elsewhere and
+To update manually, download the new release and replace the files in the plugin folder with it (your settings live elsewhere and
 are kept), then run `noctalia msg plugins disable ryuo/immich-wallpapers` and
 `noctalia msg plugins enable ryuo/immich-wallpapers` to reload it.
 
