@@ -11,7 +11,7 @@ on a specific monitor.
 
 ## Installation
 
-**Requirements:** [Noctalia](https://noctalia.dev) v5.4 or newer (plugin API 40+) (the native shell, not the QML `noctalia-shell` 4.x),
+**Requirements:** [Noctalia](https://noctalia.dev) v5.5 or newer (plugin API 47+) (the native shell, not the QML `noctalia-shell` 4.x),
 `python3`, and an Immich server (tested with Immich 3.4).
 
 ### Install from the plugin source (recommended)
@@ -294,7 +294,7 @@ Right-clicking the bar widget sets a random photo on every monitor.
 | Setting | Description |
 | --- | --- |
 | Server URL | Immich address, e.g. `https://photos.example.com` |
-| API Key | Immich API key |
+| API Key | Immich API key. Marked as a credential: `noctalia config export --credentials omit` leaves it out and `--credentials blank` empties it, so you can share your config without it |
 | Allow Self-Signed Certificates | Skip TLS verification |
 | Download Directory | Where chosen photos are saved; empty = `~/Pictures/Immich-Wallpapers` (downloads from the old default, `<wallpaper folder>/Immich`, are moved there once on update) |
 | Image Quality | Original file, converted full-size JPEG, or preview (~1440 px) |

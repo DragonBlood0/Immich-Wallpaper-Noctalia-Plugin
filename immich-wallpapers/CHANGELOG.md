@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.26.0
+
+### Changed
+- The **API key** setting is marked as a credential (`secret = true`): `noctalia config export
+  --credentials omit` leaves it out and `--credentials blank` empties it, so a shared config no longer
+  carries your key. (Plain `noctalia config export` still includes it, as Noctalia's default is `keep`.)
+- **Requires Noctalia 5.5 or newer** (plugin API 47). Noctalia 5.4.x shows the plugin as incompatible;
+  stay on 1.25.0 there or update Noctalia.
+
 ## 1.25.0
 
 ### Added

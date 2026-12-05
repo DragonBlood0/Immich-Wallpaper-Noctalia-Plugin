@@ -1,7 +1,7 @@
 id = "ryuo/immich-wallpapers"
 name = "Immich Wallpapers"
-version = "1.25.0"
-plugin_api = 40
+version = "1.26.0"
+plugin_api = 47
 author = "ryuo"
 license = "MIT"
 dependencies = ["python3"]
@@ -22,6 +22,7 @@ type = "string"
 label_key = "settings.api_key.label"
 description_key = "settings.api_key.description"
 default = ""
+secret = true # left out by `noctalia config export --credentials omit|blank`
 
 [[setting]]
 key = "insecure_tls"

@@ -3,11 +3,11 @@
 [[plugin]]
 id = "ryuo/immich-wallpapers"
 name = "Immich Wallpapers"
-version = "1.25.0"
+version = "1.26.0"
 author = "ryuo"
 license = "MIT"
 icon = "photo"
 description = "Search your Immich photo library (smart search, file name, albums, favorites) and set photos as wallpaper on any monitor."
-plugin_api = 40
+plugin_api = 47
 tags = ["wallpaper"]
 dependencies = ["python3"]
