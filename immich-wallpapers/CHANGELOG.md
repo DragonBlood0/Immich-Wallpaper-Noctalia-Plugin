@@ -1,5 +1,16 @@
 # Changelog
 
+## 1.24.0
+
+### Fixed
+- The panel getting disabled ("disabled after repeated timeouts") on slower CPUs (seen on an Intel N150).
+  Noctalia gives each plugin callback a small CPU budget; the panel used to rebuild its whole layout several
+  times inside one callback (e.g. 3-4 times while starting the loads on open). Now a change only marks the panel
+  dirty and it is rebuilt once, on the next frame, in its own callback. Opening is spread over frames too: the
+  first frame only draws, the next starts the loads.
+- The loading spinner turns at 10 frames per second and shows a still icon instead if rebuilding the panel is
+  slow on this machine, so the animation can't push a slow CPU over the budget.
+
 ## 1.23.0
 
 ### Changed

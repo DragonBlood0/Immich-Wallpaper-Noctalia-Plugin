@@ -175,6 +175,8 @@ local previewMode = "photo" -- preview view: "photo" or "monitor"
 
 local needsInitialLoad = false
 local render
+local renderDirty = false -- see render(): rebuild pending for the next frame
+local renderSlow = false -- a rebuild took long: stop animating the spinner
 
 local function mode()
   return MODES[modeIndex]
@@ -1055,7 +1057,8 @@ end
 -- Animated loading indicator. The UI can't rotate a glyph, so the helper draws
 -- loader-2 in the theme colour at 12 angles and render() steps through them while
 -- a spinner is on screen (onFrameTick). Falls back to the static glyph.
-local SPINNER_FRAME_MS = 80
+local SPINNER_FRAME_MS = 100
+local SPINNER_MAX_RENDER_MS = 12 -- slower rebuilds than this: show the still icon instead
 local spinnerFrames = nil -- list of PNG paths
 local spinnerRequested = false
 local spinnerIndex = 1
@@ -1075,7 +1078,7 @@ local function spinner(size)
       end)
     end
   end
-  if spinnerFrames == nil then
+  if spinnerFrames == nil or renderSlow then
     return ui.glyph({ name = "loader-2", size = size, color = "on_surface_variant" })
   end
   spinnerShown = true
@@ -2136,7 +2139,18 @@ local function settingsView()
   })
 end
 
+-- render() only marks the panel dirty; the tree is rebuilt once, on the next frame,
+-- in its own callback (fresh CPU budget). Several state changes in one callback
+-- (e.g. starting the loads on open) then cost one rebuild instead of one each, which
+-- matters on slow CPUs where Noctalia disables a panel that keeps overrunning.
 render = function()
+  renderDirty = true
+  panel.setNeedsFrameTick(true)
+end
+
+local function renderNow()
+  renderDirty = false
+  local started = os.clock()
   spinnerShown = false
   local configured = common.configured()
   local status, statusColor = statusText()
@@ -2502,7 +2516,10 @@ render = function()
     table.insert(children, settingsView())
   end
   panel.render(ui.column({ flexGrow = 1, gap = 12, align = "stretch" }, children))
-  if spinnerShown then
+  if (os.clock() - started) * 1000 > SPINNER_MAX_RENDER_MS then
+    renderSlow = true
+  end
+  if spinnerShown and not renderSlow then
     panel.setNeedsFrameTick(true) -- keep the spinner turning
   end
 end
@@ -2877,7 +2894,7 @@ function onOpen(_context)
   -- A freshly loaded script has little CPU budget left; start work on the next frame.
   needsInitialLoad = true
   panel.setNeedsFrameTick(true)
-  render()
+  render() -- deferred: the first frame builds the tree with a fresh budget
 end
 
 -- Albums and the first results, once the server has answered.
@@ -2913,8 +2930,7 @@ function onRetryConnection()
   end)
 end
 
-function onFrameTick(deltaMs)
-  panel.setNeedsFrameTick(false)
+local function frameTick(deltaMs)
   if spinnerShown then
     spinnerElapsed += tonumber(deltaMs) or 16
     if spinnerElapsed >= SPINNER_FRAME_MS then
@@ -2955,4 +2971,24 @@ function onFrameTick(deltaMs)
       startRemoteLoad()
     end
   end)
+end
+
+function onFrameTick(deltaMs)
+  panel.setNeedsFrameTick(false)
+  -- Spread the start-up over frames, each its own callback: frame 1 draws the panel,
+  -- frame 2 starts the loads, frame 3 draws what they changed.
+  if needsInitialLoad and renderDirty then
+    renderNow()
+    panel.setNeedsFrameTick(true)
+    return
+  end
+  local startingUp = needsInitialLoad
+  frameTick(deltaMs)
+  if renderDirty then
+    if startingUp then
+      panel.setNeedsFrameTick(true) -- rebuild next frame, not on top of the loads
+    else
+      renderNow() -- at most one rebuild per frame, whatever changed above
+    end
+  end
 end
