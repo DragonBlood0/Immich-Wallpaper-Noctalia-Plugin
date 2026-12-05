@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.24.1
+
+### Fixed
+- **Show system wallpapers** is no longer greyed out while **Favorites** is on. In Favorites it now chooses
+  whether your starred system wallpapers are listed along with the starred downloaded ones.
+
 ## 1.24.0
 
 ### Fixed

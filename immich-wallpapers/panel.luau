@@ -2281,7 +2281,7 @@ local function renderNow()
   })
 
   -- My wallpapers header: "Wallpapers" (downloaded from Immich, kept locally) with a
-  -- toggle for the system wallpapers instead, and Favorites across both lists.
+  -- toggle that adds the system wallpapers (also in Favorites), and Favorites.
   local function mineSwitch()
     local count = #localItems + (if showSystem then #myItems else 0)
     local children = {
@@ -2302,11 +2302,10 @@ local function renderNow()
     }))
     table.insert(children, ui.spacer({ flexGrow = 1 }))
     table.insert(children, ui.glyph({ name = "device-desktop", size = 16, color = "on_surface_variant" }))
-    table.insert(children, ui.label({ text = tr("mine.system_toggle"), fontSize = 13, color = if localStarsOnly then "on_surface_variant" else "on_surface" }))
+    table.insert(children, ui.label({ text = tr("mine.system_toggle"), fontSize = 13, color = "on_surface" }))
     table.insert(children, ui.toggle({
       key = "toggle-system",
       checked = showSystem,
-      enabled = not localStarsOnly,
       onChange = function(value)
         showSystem = value == "true" or value == true
         persist()
@@ -2472,7 +2471,7 @@ local function renderNow()
           fontSize = 11,
         }),
       }),
-      ui.scroll({ key = "local-results", flexGrow = 1, gap = 12, revealKey = if tab == "downloaded" then revealId else nil }, { if localStarsOnly then mixedGrid(true) elseif showSystem then mixedGrid(false) else localGrid() }),
+      ui.scroll({ key = "local-results", flexGrow = 1, gap = 12, revealKey = if tab == "downloaded" then revealId else nil }, { if localStarsOnly then mixedGrid(true, showSystem) elseif showSystem then mixedGrid(false) else localGrid() }),
     }
   end
   local downloaded = ui.column({ key = "downloaded", visible = tab == "downloaded", flexGrow = 1, gap = 12, align = "stretch" }, downloadedChildren)
@@ -2498,7 +2497,7 @@ local function renderNow()
         ui.button({ key = "mine-add", text = tr("mine.add"), glyph = "photo-plus", variant = "primary", controlSize = "sm", enabled = not importing, onClick = importImages }),
       }),
       ui.label({ text = tr("mine.folder_hint", { dir = common.myDir() }), color = "on_surface_variant", fontSize = 11, maxLines = 1 }),
-      ui.scroll({ key = "mine-results", flexGrow = 1, gap = 12, revealKey = if tab == "mine" then revealId else nil }, { if localStarsOnly then mixedGrid(true) else myGrid() }),
+      ui.scroll({ key = "mine-results", flexGrow = 1, gap = 12, revealKey = if tab == "mine" then revealId else nil }, { if localStarsOnly then mixedGrid(true, showSystem) else myGrid() }),
     }
   end
   local mine = ui.column({ key = "mine", visible = tab == "mine", flexGrow = 1, gap = 12, align = "stretch" }, mineChildren)

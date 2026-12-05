@@ -238,7 +238,7 @@ The photo on the selected monitor is outlined and labelled *Current wallpaper*.
 - **Tabs**: **My wallpapers** and **Immich library** sit at the very top of the browser. My wallpapers shows
   **Wallpapers** (photos downloaded from Immich, marked **Local**: they live on this computer); the **Show system
   wallpapers** switch adds your own wallpapers folder to the same list (favorites first), together with **Add images**.
-  **Favorites** shows the starred wallpapers from both. The same sorts as the library (Default = newest first,
+  **Favorites** shows the starred wallpapers: downloaded ones, plus your system wallpapers while **Show system wallpapers** is on. The same sorts as the library (Default = newest first,
   Color from each thumbnail's average colour, Aspect ratio, Resolution, plus reverse) order the list after favorites.
   The library's filters (colour, minimum resolution, aspect ratio, clear) work here too, on the local files.
 - **Favorites**: the star under a wallpaper (Wallpapers or System wallpapers, and on the monitor cards at the top)
