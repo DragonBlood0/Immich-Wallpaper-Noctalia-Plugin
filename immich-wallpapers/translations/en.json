@@ -37,6 +37,12 @@
     "connected": "{user} · Immich v{version}",
     "connected_no_user": "Connected · Immich v{version}"
   },
+  "about": {
+    "title": "About",
+    "plugin_version": "Plugin version",
+    "server_version": "Immich server",
+    "not_connected": "Not connected"
+  },
   "empty": {
     "unconfigured": "Add your Immich server URL and API key in the plugin settings to get started.",
     "no_results": "No matching photos found.",

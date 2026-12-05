@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.25.0
+
+### Added
+- **About** section at the bottom of the panel's settings page (⚙): the plugin version and the
+  Immich server version ("Not connected" when offline). The plugin version is read from the
+  installed `plugin.toml`, so it always shows the build that is actually running.
+
 ## 1.24.3
 
 ### Changed

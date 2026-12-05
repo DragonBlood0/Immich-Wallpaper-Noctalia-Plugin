@@ -595,9 +595,10 @@ local function checkConnection(notify, onDone)
   end
   checkingConnection = true
   render()
-  common.testConnection(notify, function(ok, text, isOffline)
+  common.testConnection(notify, function(ok, text, isOffline, data)
     checkingConnection = false
-    connection = { ok = ok, text = text, checkedAt = os.time() }
+    local serverVersion = if ok and data ~= nil and type(data.version) == "string" then data.version else nil
+    connection = { ok = ok, text = text, checkedAt = os.time(), serverVersion = serverVersion }
     if ok then
       offline = nil
     elseif isOffline then
@@ -2290,6 +2291,22 @@ local function albumsSection()
   })
 end
 
+local function aboutSection()
+  local function row(label, value)
+    return ui.row({ gap = 8, align = "center" }, {
+      ui.label({ text = label, color = "on_surface_variant", fontSize = 13, width = 160 }),
+      ui.label({ text = value, color = "on_surface", fontSize = 13 }),
+    })
+  end
+  local plugin = common.pluginVersion()
+  local server = if connection ~= nil and connection.serverVersion ~= nil then `v{connection.serverVersion}` else tr("about.not_connected")
+  return ui.column({ gap = 10, align = "stretch" }, {
+    sectionTitle("info-circle", tr("about.title")),
+    row(tr("about.plugin_version"), if plugin ~= "" then `v{plugin}` else "?"),
+    row(tr("about.server_version"), server),
+  })
+end
+
 local function settingsView()
   return ui.column({ key = "settings", flexGrow = 1, gap = 12, align = "stretch" }, {
     ui.row({ gap = 8, align = "center" }, {
@@ -2299,6 +2316,7 @@ local function settingsView()
     ui.scroll({ key = "settings-scroll", flexGrow = 1, gap = 24 }, {
       connectionSection(),
       albumsSection(),
+      aboutSection(),
     }),
   })
 end

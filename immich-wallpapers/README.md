@@ -281,6 +281,7 @@ The photo on the selected monitor is outlined and labelled *Current wallpaper*.
   (✓ / ✗ plus a notification), and an **Albums** list. Turning an album off hides its photos everywhere: search,
   Recent, Random, the bar's random wallpaper and the album picker. A photo that is also in a visible album is hidden
   too. Nothing changes in Immich. The grid refreshes when you go back.
+  At the bottom, **About** shows the installed plugin version and your Immich server's version.
 
 Right-clicking the bar widget sets a random photo on every monitor.
 

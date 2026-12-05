@@ -281,6 +281,19 @@ function M.fetchFull(assetId, onDone)
   }, onDone)
 end
 
+-- This plugin's version, read once from the installed plugin.toml (so it always
+-- matches what is actually running); "" if it can't be read.
+local pluginVersionCache = nil
+function M.pluginVersion()
+  if pluginVersionCache == nil then
+    local dir = noctalia.pluginDir()
+    local text = if dir ~= nil then noctalia.readFile(dir .. "/plugin.toml") else nil
+    local version = if type(text) == "string" then string.match("\n" .. text, '\nversion%s*=%s*"([^"\n]+)"') else nil
+    pluginVersionCache = version or ""
+  end
+  return pluginVersionCache
+end
+
 -- Human-readable status for a successful ping result.
 function M.connectedText(data)
   local version = if type(data.version) == "string" and data.version ~= "" then data.version else "?"
@@ -290,7 +303,7 @@ function M.connectedText(data)
   return tr("status.connected_no_user", { version = version })
 end
 
--- Pings the server. onDone(ok, text) gets a status line; with notify = true the
+-- Pings the server. onDone(ok, text, offline, data) gets a status line; with notify = true the
 -- result is also shown as a notification.
 function M.testConnection(notify, onDone)
   if not M.configured() then
@@ -314,7 +327,7 @@ function M.testConnection(notify, onDone)
       end
     end
     if onDone then
-      onDone(ok, text, data.offline == true)
+      onDone(ok, text, data.offline == true, data)
     end
   end)
 end
