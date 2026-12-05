@@ -337,7 +337,25 @@ local function assetIdFromPath(path)
     return nil
   end
   -- immich_<id>.jpg, or a crop made in the preview: immich_<id>_crop-<monitor>-….jpg
-  return string.match(path, "immich_([%w%-]+)[^/]*%.%w+$")
+  -- Plain searches only: a single pattern over the whole path backtracked badly
+  -- (~0.03 ms a call), and this runs for every tile on every panel rebuild.
+  local slash, at = 0, 0
+  while true do
+    at = string.find(path, "/", slash + 1, true)
+    if at == nil then
+      break
+    end
+    slash = at
+  end
+  local start = string.find(path, "immich_", slash + 1, true)
+  if start == nil then
+    return nil
+  end
+  local id = string.match(path, "^[%w%-]+", start + 7)
+  if id == nil or string.find(path, "%.%w+$", start + 7 + #id) == nil then
+    return nil -- needs a file extension after the id
+  end
+  return id
 end
 
 M.assetIdFromPath = assetIdFromPath

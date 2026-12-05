@@ -1,6 +1,6 @@
 id = "ryuo/immich-wallpapers"
 name = "Immich Wallpapers"
-version = "1.24.1"
+version = "1.24.2"
 plugin_api = 40
 author = "ryuo"
 license = "MIT"

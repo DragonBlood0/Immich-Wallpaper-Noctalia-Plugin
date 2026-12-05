@@ -257,7 +257,7 @@
     "star": "Add to favorites (only in this plugin, not Immich)",
     "unstar": "Remove from favorites",
     "stars_only": "Favorites",
-    "stars_only_tooltip": "Only show starred wallpapers, from both Wallpapers and System wallpapers",
+    "stars_only_tooltip": "Only show starred wallpapers (system ones too while Show system wallpapers is on)",
     "no_stars": "No favorites yet. Click the star under a wallpaper to add it."
   },
   "mine": {

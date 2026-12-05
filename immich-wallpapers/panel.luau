@@ -16,6 +16,9 @@ local COLUMNS = 4
 local COLUMN_GAP = 12
 local TILE_RADIUS = 12
 local LOAD_MORE_THRESHOLD = 400 -- px from the bottom of the grid
+-- My wallpapers tiles built per page: a rebuild builds every shown tile, and with a
+-- few hundred files that alone ran past the 25 ms callback budget on slow CPUs.
+local WALL_PAGE = 48
 local MAX_EMPTY_PAGES = 3 -- stop auto-paging after this many fully filtered batches
 
 local MODES = { "smart", "filename", "album", "recent", "random" }
@@ -151,6 +154,41 @@ local function saveLocalStars()
 end
 -- "My wallpapers" tab (the user's own images)
 local myItems = {}
+
+-- File name without folder or extension ("/a/b.c.jpg" -> "b.c"). Plain searches and a
+-- cache: the pattern version backtracked over the whole path (~0.2 ms a call) and ran
+-- for every system wallpaper on every rebuild.
+local stemCache = {}
+local function stemOf(path)
+  local cached = stemCache[path]
+  if cached ~= nil then
+    return cached
+  end
+  local slash, at = 0, 0
+  while true do
+    at = string.find(path, "/", slash + 1, true)
+    if at == nil then
+      break
+    end
+    slash = at
+  end
+  local first = if slash < #path then slash + 1 else 1
+  local dot, scan = nil, first
+  while true do
+    at = string.find(path, ".", scan, true)
+    if at == nil then
+      break
+    end
+    dot, scan = at, at + 1
+  end
+  local stem = if dot ~= nil and dot < #path then string.sub(path, first, dot - 1) else string.sub(path, first)
+  stemCache[path] = stem
+  return stem
+end
+-- Lookups over myItems, rebuilt when the list loads (monitor cards used to scan the
+-- whole list, building strings per file, on every rebuild).
+local myByPath = {} -- path -> true
+local myByStem = {} -- file name without extension -> path (first one wins)
 local myBytes = 0
 local myLoading = false
 local myError = ""
@@ -252,12 +290,20 @@ local function wallFiltersActive()
   return wallColor ~= "" or wallResIndex ~= 1 or wallAspectIndex ~= 1
 end
 
--- Same rules as the helper applies to Immich results (Filters.accepts).
-local function wallAccepts(item)
-  if not wallFiltersActive() then
-    return true
+-- Filter settings and per-item results, worked out once per rebuild (renderNow
+-- clears them): the count line and the grid both ask about every file.
+local wallParams = nil
+local wallAcceptCache = {}
+
+local function resetWallCache()
+  wallParams = nil
+  wallAcceptCache = {}
+end
+
+local function currentWallParams()
+  if wallParams ~= nil then
+    return wallParams
   end
-  local w, h = tonumber(item.width) or 0, tonumber(item.height) or 0
   local refW, refH = 0, 0
   local ref = common.referenceOutput(target)
   if ref ~= nil then
@@ -270,20 +316,37 @@ local function wallAccepts(item)
   elseif res.w ~= nil then
     minW, minH = res.w, res.h
   end
-  if (minW > 0 or minH > 0) and (w <= 0 or h <= 0 or w < minW or h < minH) then
-    return false
-  end
   local asp = ASPECTS[wallAspectIndex]
-  local ratio = if asp.key == "monitor" and refH > 0 then refW / refH else asp.ratio
-  if ratio ~= nil then
-    if w <= 0 or h <= 0 or math.abs(w / h - ratio) > ratio * (asp.tol or 0.03) then
-      return false
-    end
+  wallParams = {
+    minW = minW,
+    minH = minH,
+    ratio = if asp.key == "monitor" then (if refH > 0 then refW / refH else nil) else asp.ratio,
+    tol = asp.tol or 0.03,
+  }
+  return wallParams
+end
+
+-- Same rules as the helper applies to Immich results (Filters.accepts).
+local function wallAccepts(item)
+  if not wallFiltersActive() then
+    return true
   end
-  if wallColor ~= "" and item.colorName ~= wallColor then
-    return false
+  local cached = wallAcceptCache[item]
+  if cached ~= nil then
+    return cached
   end
-  return true
+  local p = currentWallParams()
+  local w, h = tonumber(item.width) or 0, tonumber(item.height) or 0
+  local ok = true
+  if (p.minW > 0 or p.minH > 0) and (w <= 0 or h <= 0 or w < p.minW or h < p.minH) then
+    ok = false
+  elseif p.ratio ~= nil and (w <= 0 or h <= 0 or math.abs(w / h - p.ratio) > p.ratio * p.tol) then
+    ok = false
+  elseif wallColor ~= "" and item.colorName ~= wallColor then
+    ok = false
+  end
+  wallAcceptCache[item] = ok
+  return ok
 end
 
 local function currentFilters()
@@ -567,6 +630,8 @@ local function monitorSizes()
 end
 
 local revealId = nil -- tile to scroll back to when the panel reopens after a preview
+local wallLimit = WALL_PAGE -- My wallpapers tiles shown; grows as the grid scrolls
+local wallHasMore = false -- set by the grid builders: tiles left past wallLimit
 
 local function openPreview(item)
   revealId = item.id or item.key
@@ -968,6 +1033,32 @@ local function wallpaperView(path)
   return thumb, name, id
 end
 
+-- The system wallpaper a file is, or was cropped / upscaled from (.crops/<stem>_crop-…,
+-- .upscaled/<stem>_upscayl-…); nil if none.
+local function derivedStem(rest, marker)
+  -- Shortest stem first, then longest, in case a file name itself contains the marker.
+  local short = string.match(rest, "^(.-)" .. marker)
+  if short ~= nil and myByStem[short] ~= nil then
+    return myByStem[short]
+  end
+  local long = string.match(rest, "^(.*)" .. marker)
+  return if long ~= nil then myByStem[long] else nil
+end
+
+local function systemWallpaperFor(current)
+  if myByPath[current] then
+    return current
+  end
+  local dir = common.myDir()
+  local crops, upscaled = dir .. "/.crops/", dir .. "/.upscaled/"
+  if string.sub(current, 1, #crops) == crops then
+    return derivedStem(string.sub(current, #crops + 1), "_crop%-")
+  elseif string.sub(current, 1, #upscaled) == upscaled then
+    return derivedStem(string.sub(current, #upscaled + 1), "_upscayl%-")
+  end
+  return nil
+end
+
 local function monitorCard(output)
   local w, h = common.outputPixelSize(output)
   local ratio = if w > 0 and h > 0 then w / h else 16 / 9
@@ -979,16 +1070,7 @@ local function monitorCard(output)
   -- upscaled from).
   local starKey = assetId
   if starKey == nil and type(current) == "string" then
-    local dir = common.myDir()
-    for _, item in ipairs(myItems) do
-      local stem = string.gsub(string.match(item.path, "([^/]+)$") or "", "%.[^%.]+$", "")
-      if current == item.path
-        or string.sub(current, 1, #dir + 8 + #stem + 6) == `{dir}/.crops/{stem}_crop-`
-        or string.sub(current, 1, #dir + 11 + #stem + 9) == `{dir}/.upscaled/{stem}_upscayl-` then
-        starKey = item.path
-        break
-      end
-    end
+    starKey = systemWallpaperFor(current)
   end
 
   local image
@@ -1143,15 +1225,23 @@ local function loadLocal()
   end)
 end
 
--- Connectors currently showing this Immich photo (its original or a crop of it).
+-- Connectors currently showing each Immich photo (its original or a crop of it),
+-- worked out once per rebuild (renderNow clears it) instead of once per tile.
+local showingByAsset = nil
+local NO_MONITORS = table.freeze({})
+
 local function monitorsShowing(assetId)
-  local names = {}
-  for _, output in ipairs(common.outputs()) do
-    if common.assetIdFromPath(wallpaperFor(output.name)) == assetId then
-      table.insert(names, output.name)
+  if showingByAsset == nil then
+    showingByAsset = {}
+    for _, output in ipairs(common.outputs()) do
+      local id = common.assetIdFromPath(wallpaperFor(output.name))
+      if id ~= nil then
+        showingByAsset[id] = showingByAsset[id] or {}
+        table.insert(showingByAsset[id], output.name)
+      end
     end
   end
-  return names
+  return showingByAsset[assetId] or NO_MONITORS
 end
 
 local function humanSize(bytes)
@@ -1335,6 +1425,46 @@ end
 
 local mixedGrid -- defined with the My wallpapers grids below
 
+-- Up to wallLimit tiles (more if needed to reach the tile being revealed), then a
+-- "Show more" row when some are left.
+local function wallPage(count, revealIndex)
+  local limit = wallLimit
+  if revealIndex ~= nil and revealIndex > limit then
+    limit = (math.floor((revealIndex - 1) / WALL_PAGE) + 1) * WALL_PAGE
+    wallLimit = limit
+  end
+  wallHasMore = count > limit
+  return math.min(count, limit)
+end
+
+local function wallMoreRow(count, shown)
+  if shown >= count then
+    return nil
+  end
+  return ui.row({ gap = 8, align = "center", justify = "center" }, {
+    ui.button({
+      key = "wall-more",
+      text = `{tr("load_more")} ({count - shown})`,
+      glyph = "chevron-down",
+      variant = "outline",
+      onClick = function()
+        wallLimit += WALL_PAGE
+        render()
+      end,
+    }),
+  })
+end
+
+local function onWallScroll(offset, maxOffset)
+  local o = tonumber(offset) or 0
+  local m = tonumber(maxOffset) or 0
+  if wallHasMore and m > 0 and m - o < LOAD_MORE_THRESHOLD then
+    wallHasMore = false -- one page per approach to the bottom
+    wallLimit += WALL_PAGE
+    render()
+  end
+end
+
 local function localGrid()
   if localLoading and #localItems == 0 then
     return message(tr("downloaded.loading"), "on_surface_variant", "loader-2")
@@ -1354,10 +1484,6 @@ local function myCropDir()
   return common.myDir() .. "/.crops"
 end
 
-local function stemOf(path)
-  local file = string.match(path, "([^/]+)$") or path
-  return (string.gsub(file, "%.[^%.]+$", ""))
-end
 
 local function loadMine()
   mySeq += 1
@@ -1374,6 +1500,16 @@ local function loadMine()
     else
       myError = ""
       myItems = data.items or {}
+      myByPath, myByStem = {}, {}
+      for _, item in ipairs(myItems) do
+        if type(item.path) == "string" then
+          myByPath[item.path] = true
+          local stem = stemOf(item.path)
+          if myByStem[stem] == nil then
+            myByStem[stem] = item.path
+          end
+        end
+      end
       myBytes = data.bytes or 0
     end
     render()
@@ -1562,10 +1698,20 @@ local function myGrid()
     })
   end
   local showing = showingIndex()
+  local revealIndex = nil
+  if revealId ~= nil then
+    for i, item in ipairs(myItems) do
+      if item.path == revealId then
+        revealIndex = i
+        break
+      end
+    end
+  end
+  local shown = wallPage(#myItems, revealIndex)
   local rows, row = {}, {}
-  for index, item in ipairs(myItems) do
-    table.insert(row, myTile(item, showing))
-    if #row == COLUMNS or index == #myItems then
+  for index = 1, shown do
+    table.insert(row, myTile(myItems[index], showing))
+    if #row == COLUMNS or index == shown then
       while #row < COLUMNS do
         table.insert(row, ui.spacer({ flexGrow = 1 }))
       end
@@ -1573,47 +1719,47 @@ local function myGrid()
       row = {}
     end
   end
+  local more = wallMoreRow(#myItems, shown)
+  if more ~= nil then
+    table.insert(rows, more)
+  end
   return ui.column({ gap = 12, align = "stretch" }, rows)
 end
 
 -- Both lists in one grid, newest first: every wallpaper (system toggle on), or only
 -- the starred ones (Favorites).
 -- My wallpapers order: favorites first, then the chosen sort within each group.
+-- Sort keys, computed once per entry before sorting (k1..k3: smaller sorts first).
+local function wallSortKeys(entry)
+  local sort = SORTS[wallSortIndex]
+  local item = entry.item
+  if sort == "color" then
+    entry.k1, entry.k2, entry.k3 = colorKey(item)
+  elseif sort == "aspect" or sort == "resolution" then
+    local w, h = tonumber(item.width) or 0, tonumber(item.height) or 0
+    local v = if h <= 0 then 0 elseif sort == "aspect" then w / h else w * h
+    entry.k1, entry.k2, entry.k3 = -v, 0, 0 -- widest / largest first
+  else
+    entry.k1, entry.k2, entry.k3 = -entry.mtime, 0, 0 -- newest first
+  end
+end
+
 local function wallpaperLess(a, b)
   if a.starred ~= b.starred then
     return a.starred
   end
-  local sort = SORTS[wallSortIndex]
   local x, y = a, b
   if wallSortReversed then
     x, y = b, a
   end
-  if sort == "color" then
-    local a1, a2, a3 = colorKey(x.item)
-    local b1, b2, b3 = colorKey(y.item)
-    if a1 ~= b1 then
-      return a1 < b1
-    end
-    if a2 ~= b2 then
-      return a2 < b2
-    end
-    if a3 ~= b3 then
-      return a3 < b3
-    end
-  elseif sort == "aspect" or sort == "resolution" then
-    local function key(e)
-      local w, h = tonumber(e.item.width) or 0, tonumber(e.item.height) or 0
-      if h <= 0 then
-        return 0
-      end
-      return if sort == "aspect" then w / h else w * h
-    end
-    local ka, kb = key(x), key(y)
-    if ka ~= kb then
-      return ka > kb -- widest / largest first
-    end
-  elseif x.mtime ~= y.mtime then
-    return x.mtime > y.mtime -- newest first
+  if x.k1 ~= y.k1 then
+    return x.k1 < y.k1
+  end
+  if x.k2 ~= y.k2 then
+    return x.k2 < y.k2
+  end
+  if x.k3 ~= y.k3 then
+    return x.k3 < y.k3
   end
   if a.mtime ~= b.mtime then
     return a.mtime > b.mtime
@@ -1654,18 +1800,35 @@ mixedGrid = function(onlyStarred, includeSystem)
     end
     return message(tr("downloaded.empty"), "on_surface_variant", "folder-open")
   end
+  for _, entry in ipairs(entries) do
+    wallSortKeys(entry)
+  end
   table.sort(entries, wallpaperLess)
+  local revealIndex = nil
+  if revealId ~= nil then
+    for i, entry in ipairs(entries) do
+      if entry.item.id == revealId or entry.item.path == revealId then
+        revealIndex = i
+        break
+      end
+    end
+  end
+  local shown = wallPage(#entries, revealIndex)
   local index = showingIndex()
   local rows, row = {}, {}
-  for i, entry in ipairs(entries) do
-    table.insert(row, entry.build(index))
-    if #row == COLUMNS or i == #entries then
+  for i = 1, shown do
+    table.insert(row, entries[i].build(index))
+    if #row == COLUMNS or i == shown then
       while #row < COLUMNS do
         table.insert(row, ui.spacer({ flexGrow = 1 }))
       end
       table.insert(rows, ui.row({ gap = COLUMN_GAP, align = "stretch" }, row))
       row = {}
     end
+  end
+  local more = wallMoreRow(#entries, shown)
+  if more ~= nil then
+    table.insert(rows, more)
   end
   return ui.column({ gap = 12, align = "stretch" }, rows)
 end
@@ -1675,6 +1838,7 @@ local function setTab(newTab)
     return
   end
   tab = newTab
+  wallLimit = WALL_PAGE
   if tab ~= "library" then
     lastMineView = tab
   end
@@ -2150,6 +2314,8 @@ end
 
 local function renderNow()
   renderDirty = false
+  resetWallCache()
+  showingByAsset = nil
   local started = os.clock()
   spinnerShown = false
   local configured = common.configured()
@@ -2471,7 +2637,7 @@ local function renderNow()
           fontSize = 11,
         }),
       }),
-      ui.scroll({ key = "local-results", flexGrow = 1, gap = 12, revealKey = if tab == "downloaded" then revealId else nil }, { if localStarsOnly then mixedGrid(true, showSystem) elseif showSystem then mixedGrid(false) else localGrid() }),
+      ui.scroll({ key = "local-results", flexGrow = 1, gap = 12, onScroll = onWallScroll, revealKey = if tab == "downloaded" then revealId else nil }, { if localStarsOnly then mixedGrid(true, showSystem) elseif showSystem then mixedGrid(false) else localGrid() }),
     }
   end
   local downloaded = ui.column({ key = "downloaded", visible = tab == "downloaded", flexGrow = 1, gap = 12, align = "stretch" }, downloadedChildren)
@@ -2497,7 +2663,7 @@ local function renderNow()
         ui.button({ key = "mine-add", text = tr("mine.add"), glyph = "photo-plus", variant = "primary", controlSize = "sm", enabled = not importing, onClick = importImages }),
       }),
       ui.label({ text = tr("mine.folder_hint", { dir = common.myDir() }), color = "on_surface_variant", fontSize = 11, maxLines = 1 }),
-      ui.scroll({ key = "mine-results", flexGrow = 1, gap = 12, revealKey = if tab == "mine" then revealId else nil }, { if localStarsOnly then mixedGrid(true, showSystem) else myGrid() }),
+      ui.scroll({ key = "mine-results", flexGrow = 1, gap = 12, onScroll = onWallScroll, revealKey = if tab == "mine" then revealId else nil }, { if localStarsOnly then mixedGrid(true, showSystem) else myGrid() }),
     }
   end
   local mine = ui.column({ key = "mine", visible = tab == "mine", flexGrow = 1, gap = 12, align = "stretch" }, mineChildren)
@@ -2888,6 +3054,7 @@ end)
 function onOpen(_context)
   closeButton = noctalia.getSetting("shell.show_close_buttons") ~= false
   appliedPaths = {} -- the shell's own wallpaper paths have caught up by now
+  wallLimit = WALL_PAGE
   validateTarget()
   refreshCurrent()
   -- A freshly loaded script has little CPU budget left; start work on the next frame.

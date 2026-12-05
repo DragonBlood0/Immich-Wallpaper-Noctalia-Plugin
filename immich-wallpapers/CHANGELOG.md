@@ -1,5 +1,21 @@
 # Changelog
 
+## 1.24.2
+
+### Fixed
+- The panel was still disabled ("exceeded its CPU budget") on slow CPUs such as the Intel N150.
+  Each panel rebuild is now about 3x cheaper (11 ms -> 3.4 ms with 55 wallpapers on a desktop CPU):
+  - Two file-name helpers used Lua patterns that backtracked over the whole path. They ran for
+    every wallpaper tile on every rebuild and took most of each tile's time. They now use plain
+    searches, and the results are cached.
+  - Which monitors show which photo is worked out once per rebuild instead of once per tile.
+  - Filter checks and sort keys are computed once per wallpaper instead of on every comparison.
+- The Favorites tooltip now matches the 1.24.1 behaviour of **Show system wallpapers**.
+
+### Changed
+- My wallpapers builds 48 tiles at first and loads more as you scroll, with a **Load more**
+  button at the end, like the Immich library. Sorting, filters and counts still cover every file.
+
 ## 1.24.1
 
 ### Fixed
