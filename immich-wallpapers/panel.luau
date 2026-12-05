@@ -2342,7 +2342,7 @@ local function renderNow()
     }),
   }
   if closeButton then
-    table.insert(headerContent, ui.button({ glyph = "close", variant = "ghost", onClick = "onCloseClicked" }))
+    table.insert(headerContent, ui.button({ glyph = "close", variant = "ghost", tooltip = tr("close"), onClick = "onCloseClicked" }))
   end
 
   local isAlbum = mode() == "album"

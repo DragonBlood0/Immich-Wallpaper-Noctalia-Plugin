@@ -1,5 +1,16 @@
 # Changelog
 
+## 1.24.3
+
+### Changed
+- Preview and crop editor: the view buttons now read **Photo** and **On monitor**, and the editor's
+  centre button reads **Center**. Noctalia shows no hover tooltips on plugin overlay layers (the
+  preview is one), so these icon-only buttons gave no hint of what they do. Their tooltips are kept
+  for when Noctalia supports them there.
+
+### Fixed
+- The panel's close (✕) button now has a "Close" tooltip; it was the only icon-only button without one.
+
 ## 1.24.2
 
 ### Fixed

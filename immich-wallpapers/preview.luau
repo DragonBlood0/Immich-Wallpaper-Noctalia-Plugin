@@ -953,11 +953,12 @@ local function editToolbar(mon, width)
       end,
     }),
     ui.spacer({ flexGrow = 1 }),
-    iconButton("center", "focus-centered", tr("edit.center"), function()
+    -- Labelled: Noctalia shows no tooltips on plugin layers (this preview is one).
+    ui.button({ key = "center", text = tr("edit.center"), glyph = "focus-centered", variant = "ghost", controlSize = "sm", tooltip = tr("edit.center_tooltip"), onClick = function()
       local e = table.clone(editFor(mon))
       e.px, e.py = 0.5, 0.5
       storeEdit(mon, e)
-    end),
+    end }),
     ui.button({ key = "edit-reset", text = tr("edit.reset"), glyph = "rotate", variant = "ghost", controlSize = "sm", onClick = function()
       resetEdit(mon)
     end }),
@@ -1224,6 +1225,7 @@ render = function()
   if #monitors() > 0 then
     table.insert(info, ui.button({
       key = "view-photo",
+      text = tr("preview.view_photo_short"),
       glyph = "photo",
       variant = "ghost",
       controlSize = "sm",
@@ -1236,6 +1238,7 @@ render = function()
     }))
     table.insert(info, ui.button({
       key = "view-monitor",
+      text = tr("preview.view_monitor_short"),
       glyph = "device-desktop",
       variant = "ghost",
       controlSize = "sm",

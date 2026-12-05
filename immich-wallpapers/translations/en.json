@@ -7,6 +7,7 @@
   "current": "Current wallpaper",
   "search": "Search",
   "shuffle": "Shuffle",
+  "close": "Close",
   "searching": "Searching…",
   "loading_more": "Loading…",
   "load_more": "Load more",
@@ -199,7 +200,9 @@
     "apply": "Set as wallpaper · {target}",
     "close": "Close (or click anywhere)",
     "view_photo": "Show the photo",
-    "view_monitor": "Show how it fits the monitor"
+    "view_monitor": "Show how it fits the monitor",
+    "view_photo_short": "Photo",
+    "view_monitor_short": "On monitor"
   },
   "favorite": {
     "add": "Add to Immich favorites",
@@ -231,6 +234,7 @@
     "zoom_in": "Zoom in",
     "zoom_out": "Zoom out",
     "center": "Center",
+    "center_tooltip": "Move the crop back to the middle (keeps the zoom)",
     "reset": "Reset",
     "done": "Done",
     "status": "Custom crop · {zoom}%",
