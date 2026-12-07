@@ -15,6 +15,11 @@
 
 local common = require("./common.luau")
 
+-- Which plugin version this service script is. After an automatic update Noctalia
+-- may keep the old service script running ("reconfigured in place"); the panel
+-- compares this with its own version and reloads the plugin once if they differ.
+noctalia.state.set("serviceVersion", common.pluginVersion())
+
 local function connectionSignature()
   return table.concat({
     tostring(noctalia.getConfig("server_url") or ""),

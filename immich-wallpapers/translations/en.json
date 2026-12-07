@@ -360,5 +360,9 @@
     "done_short": "Downloaded",
     "saved": "Saved {name} to {dir}",
     "failed": "Download failed: {error}"
+  },
+  "update": {
+    "reloading": "Finishing the update to {version}: reloading the plugin…",
+    "stale_service": "Part of the plugin is still the old version. Restart Noctalia to finish the update (video wallpapers need it)."
   }
 }

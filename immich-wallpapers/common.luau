@@ -298,6 +298,34 @@ function M.pluginVersion()
   return pluginVersionCache
 end
 
+-- Panel: is the running service from an older version (kept running across an update)?
+-- Then reload the plugin once (turn it off and on, from a detached process so it
+-- survives this script being stopped); if that was tried already for this version,
+-- tell the user instead. Returns true when a reload was started.
+function M.finishUpdateIfStale()
+  local mine = M.pluginVersion()
+  local running = noctalia.state.get("serviceVersion")
+  if mine == "" or running == mine then
+    return false
+  end
+  local dir = noctalia.pluginDataDir()
+  local marker = if dir ~= nil then dir .. "/reload-attempt" else nil
+  local tried = if marker ~= nil and noctalia.fileExists(marker) then noctalia.readFile(marker) else nil
+  if tried == mine then
+    noctalia.notifyError(tr("title"), tr("update.stale_service"))
+    return false
+  end
+  if marker ~= nil then
+    noctalia.writeFile(marker, mine)
+  end
+  noctalia.notify(tr("title"), tr("update.reloading", { version = mine }))
+  noctalia.runAsync({
+    "setsid", "-f", "sh", "-c",
+    "sleep 0.5; noctalia msg plugins disable ryuo/immich-wallpapers >/dev/null; sleep 1; noctalia msg plugins enable ryuo/immich-wallpapers >/dev/null",
+  })
+  return true
+end
+
 -- Human-readable status for a successful ping result.
 function M.connectedText(data)
   local version = if type(data.version) == "string" and data.version ~= "" then data.version else "?"

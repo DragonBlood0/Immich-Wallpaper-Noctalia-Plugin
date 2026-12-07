@@ -3298,6 +3298,9 @@ noctalia.state.watch("favoriteChanged", function(value)
 end)
 
 function onOpen(_context)
+  if common.finishUpdateIfStale() then
+    return -- the plugin reloads in a moment (the panel closes with it)
+  end
   closeButton = noctalia.getSetting("shell.show_close_buttons") ~= false
   appliedPaths = {} -- the shell's own wallpaper paths have caught up by now
   wallLimit = WALL_PAGE

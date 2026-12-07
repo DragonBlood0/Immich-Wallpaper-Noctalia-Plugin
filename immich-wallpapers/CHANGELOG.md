@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.27.1
+
+### Fixed
+- Video wallpapers did nothing after updating from 1.26 (no error either): Noctalia kept the old background
+  service running after the update ("reconfigured in place"), and the old service doesn't know video
+  requests. The panel now checks the service's version when it opens and, if it is older, reloads the plugin
+  once by itself (a playing video keeps playing). If that doesn't help, it asks you to restart Noctalia.
+
 ## 1.27.0
 
 ### Added
