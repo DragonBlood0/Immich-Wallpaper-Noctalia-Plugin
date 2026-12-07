@@ -82,6 +82,13 @@ local searchSeq = 0
 local hiddenCount = 0 -- photos dropped by the landscape / minimum-width filters
 local emptyStreak = 0 -- consecutive pages whose photos were all filtered out
 local favoritesOnly = false
+-- Type filter (library and My wallpapers): all, images (photos and GIFs, as Immich
+-- counts them) or videos.
+local TYPES = { "all", "images", "videos" }
+local LIBRARY_TYPE_DEFAULT = 2 -- images: the library was photos-only before videos came
+local WALL_TYPE_DEFAULT = 1 -- all
+local libraryTypeIndex = LIBRARY_TYPE_DEFAULT
+local wallTypeIndex = WALL_TYPE_DEFAULT
 local colorFilter = "" -- "" = any
 local resolutionIndex = 1
 local aspectIndex = 1
@@ -115,6 +122,8 @@ local wallColor = ""
 local wallResIndex = 1
 local wallAspectIndex = 1
 local localItems = {}
+local downloadedIds = {} -- Immich id -> path of its original in the download folder
+local downloading = {} -- ids being downloaded with the Download button
 local localBytes = 0
 local localLoading = false
 local localError = ""
@@ -238,6 +247,8 @@ local function persist()
     albumId = albumId,
     target = target,
     favoritesOnly = favoritesOnly,
+    libraryType = TYPES[libraryTypeIndex],
+    wallType = TYPES[wallTypeIndex],
     downloadedFavoritesOnly = localStarsOnly,
     color = colorFilter,
     resolution = RESOLUTIONS[resolutionIndex].key,
@@ -270,7 +281,15 @@ end
 -- ── Filters ─────────────────────────────────────────────────────────────────
 
 local function filtersActive()
-  return colorFilter ~= "" or resolutionIndex ~= 1 or aspectIndex ~= 1
+  return colorFilter ~= "" or resolutionIndex ~= 1 or aspectIndex ~= 1 or libraryTypeIndex ~= LIBRARY_TYPE_DEFAULT
+end
+
+local function typeLabels()
+  local labels = {}
+  for _, key in ipairs(TYPES) do
+    table.insert(labels, tr(`filters.type_{key}`))
+  end
+  return labels
 end
 
 local function hiddenAlbumIds()
@@ -287,7 +306,7 @@ end
 -- Concrete numbers for the helper; "monitor" options resolve against the
 -- target monitor (or the largest one when applying to all).
 local function wallFiltersActive()
-  return wallColor ~= "" or wallResIndex ~= 1 or wallAspectIndex ~= 1
+  return wallColor ~= "" or wallResIndex ~= 1 or wallAspectIndex ~= 1 or wallTypeIndex ~= WALL_TYPE_DEFAULT
 end
 
 -- Filter settings and per-item results, worked out once per rebuild (renderNow
@@ -338,7 +357,11 @@ local function wallAccepts(item)
   local p = currentWallParams()
   local w, h = tonumber(item.width) or 0, tonumber(item.height) or 0
   local ok = true
-  if (p.minW > 0 or p.minH > 0) and (w <= 0 or h <= 0 or w < p.minW or h < p.minH) then
+  local wantType = TYPES[wallTypeIndex]
+  local isVideo = item.kind == "video" -- GIFs count as images, as in Immich
+  if (wantType == "images" and isVideo) or (wantType == "videos" and not isVideo) then
+    ok = false
+  elseif (p.minW > 0 or p.minH > 0) and (w <= 0 or h <= 0 or w < p.minW or h < p.minH) then
     ok = false
   elseif p.ratio ~= nil and (w <= 0 or h <= 0 or math.abs(w / h - p.ratio) > p.ratio * p.tol) then
     ok = false
@@ -350,7 +373,7 @@ local function wallAccepts(item)
 end
 
 local function currentFilters()
-  local filters = { color = colorFilter, excludeAlbums = hiddenAlbumIds() }
+  local filters = { color = colorFilter, excludeAlbums = hiddenAlbumIds(), media = TYPES[libraryTypeIndex] }
   local ref = common.referenceOutput(target)
   local refW, refH = 0, 0
   if ref ~= nil then
@@ -449,8 +472,38 @@ local function displayedResults()
   return out
 end
 
+-- What a monitor shows: what this panel just applied, else Noctalia's wallpaper, or
+-- the video playing there when that wallpaper is the live player's poster frame.
 local function wallpaperFor(connector)
-  return appliedPaths[connector] or noctalia.wallpaperPath(connector)
+  if appliedPaths[connector] ~= nil then
+    return appliedPaths[connector]
+  end
+  local path = noctalia.wallpaperPath(connector)
+  return common.liveVideoFor(connector, path) or path
+end
+
+local function formatDuration(seconds)
+  local total = math.floor((tonumber(seconds) or 0) + 0.5)
+  if total >= 3600 then
+    return string.format("%d:%02d:%02d", total // 3600, (total // 60) % 60, total % 60)
+  end
+  return string.format("%d:%02d", total // 60, total % 60)
+end
+
+-- Small play / GIF mark for tiles of live wallpapers (videos and animated GIFs).
+local function liveBadge(kind)
+  if kind ~= "video" and kind ~= "gif" then
+    return nil
+  end
+  return ui.glyph({ name = if kind == "video" then "movie" else "gif", size = 14, color = "primary" })
+end
+
+-- Tile caption text: the length of a video in front of its size.
+local function liveCaption(kind, duration, text)
+  if kind == "video" and (tonumber(duration) or 0) > 0 then
+    return if text ~= "" then `{formatDuration(duration)} · {text}` else formatDuration(duration)
+  end
+  return text
 end
 
 local function refreshCurrent()
@@ -636,6 +689,17 @@ local wallHasMore = false -- set by the grid builders: tiles left past wallLimit
 
 local function openPreview(item)
   revealId = item.id or item.key
+  if item.localPath == nil and type(downloadedIds[item.id]) == "string" then
+    -- Already downloaded (library tile): preview and apply the local file.
+    item = table.clone(item)
+    item.localPath = downloadedIds[item.id]
+  end
+  -- Videos / GIFs: shown by their thumbnail (no image to decode, no crop editor).
+  local kind = item.kind
+  if kind == nil or kind == "" then
+    kind = common.liveKind(item.localPath)
+  end
+  local isLive = kind == "video" or kind == "gif"
   local favorite = item.favorite == true
   if item.fromDownloaded then
     favorite = nil -- Downloaded / My wallpapers: no Immich heart in the preview
@@ -648,7 +712,10 @@ local function openPreview(item)
     thumb = item.thumb,
     favorite = favorite,
     localPath = item.localPath,
-    path = item.localPath, -- a downloaded file is already full size
+    duration = item.duration,
+    downloaded = item.localPath ~= nil or downloadedIds[item.id] ~= nil,
+    path = if isLive then nil else item.localPath, -- a downloaded file is already full size
+    kind = if isLive then kind else nil,
     key = item.key,
     cropDir = item.cropDir,
     cropStem = item.cropStem,
@@ -656,7 +723,8 @@ local function openPreview(item)
     targetLabel = targetLabel(),
     reopenPanel = true,
     viewMode = if item.startEditing then "monitor" else "photo", -- the preview button always shows the whole photo
-    startEditing = item.startEditing == true,
+    startEditing = item.startEditing == true and not isLive,
+    startVideoEditing = item.startEditing == true and isLive,
     monitors = monitorSizes(),
   }
   noctalia.state.set("preview", entry)
@@ -664,7 +732,7 @@ local function openPreview(item)
   -- An open attached panel swallows the first click outside it, which would make the
   -- preview need two clicks to close. Step aside; the preview reopens the panel.
   panel.close()
-  if item.localPath ~= nil then
+  if item.localPath ~= nil or isLive then
     return
   end
   common.fetchFull(item.id, function(data)
@@ -885,6 +953,29 @@ local function tileSize()
   return width, math.floor(width * 9 / 16)
 end
 
+local loadLocal -- defined below (the Downloaded list); the Download button refreshes it
+
+-- Download button (library): saves the photo / video to the download folder without
+-- setting it, like applying would.
+local function downloadItem(item)
+  if downloading[item.id] or downloadedIds[item.id] ~= nil then
+    return
+  end
+  downloading[item.id] = true
+  render()
+  common.downloadAsset(item.id, function(data)
+    downloading[item.id] = nil
+    if data.error ~= nil then
+      noctalia.notifyError(tr("title"), tr("download.failed", { error = data.error }))
+    else
+      downloadedIds[item.id] = data.path or true
+      noctalia.notify(tr("title"), tr("download.saved", { name = item.name or "", dir = common.downloadDir() }))
+      loadLocal() -- My wallpapers lists it now
+    end
+    render()
+  end)
+end
+
 local function tile(item)
   local width, height = tileSize()
   local busy = applying[item.id] == true
@@ -896,7 +987,7 @@ local function tile(item)
       applyResult(item)
     end, function()
       local entry = table.clone(item)
-      entry.startEditing = true
+      entry.startEditing = true -- photos: crop editor; videos / GIFs: video editor
       openPreview(entry)
     end)
   end
@@ -939,7 +1030,7 @@ local function tile(item)
     caption = tr("current")
     captionColor = "primary"
   else
-    caption = if dims ~= "" then dims else item.name
+    caption = liveCaption(item.kind, item.duration, if dims ~= "" then dims else item.name)
   end
 
   local captionRow = {}
@@ -959,12 +1050,31 @@ local function tile(item)
   if type(item.color) == "string" and item.color ~= "" then
     table.insert(captionRow, ui.box({ width = 10, height = 10, radius = 5, fill = item.color, border = "outline_variant", borderWidth = 1 }))
   end
+  local badge = liveBadge(item.kind)
+  if badge ~= nil then
+    table.insert(captionRow, badge)
+  end
   table.insert(captionRow, ui.label({
     text = caption,
     fontSize = 11,
     color = captionColor,
     maxLines = 1,
-    maxWidth = width - 95,
+    maxWidth = width - 122,
+  }))
+  local isDownloaded = downloadedIds[item.id] ~= nil
+  local isDownloading = downloading[item.id] == true
+  table.insert(captionRow, ui.button({
+    key = `download-{item.id}`,
+    glyph = if isDownloaded then "circle-check" elseif isDownloading then "loader-2" else "download",
+    glyphSize = 13,
+    width = 22,
+    height = 22,
+    variant = "ghost",
+    enabled = not isDownloaded and not isDownloading,
+    tooltip = tr(if isDownloaded then "download.done" elseif isDownloading then "download.busy" else "download.tooltip"),
+    onClick = function()
+      downloadItem(item)
+    end,
   }))
   -- Image nodes cannot take right clicks, so the preview has its own small button
   -- (left or right click).
@@ -1003,6 +1113,26 @@ local function wallpaperView(path)
   end
   local id = common.assetIdFromPath(path)
   if id == nil then
+    if common.liveKind(path) ~= nil then
+      -- A video file is no image: show the poster frame the player was started with, as
+      -- its small copy (a full-size poster here crowds the grid thumbnails out of
+      -- Noctalia's texture cache).
+      for _, entry in pairs(common.liveState()) do
+        if entry.video == path then
+          local small = if type(entry.thumb) == "string" and entry.thumb ~= "" then entry.thumb else entry.poster
+          return small, baseName(path)
+        end
+      end
+      -- Just applied (the player is still starting): the tile's own thumbnail.
+      for _, list in ipairs({ myItems, localItems }) do
+        for _, item in ipairs(list) do
+          if item.path == path and type(item.thumb) == "string" and item.thumb ~= "" then
+            return item.thumb, baseName(path)
+          end
+        end
+      end
+      return nil, baseName(path)
+    end
     return path, baseName(path)
   end
   local info = assetInfo[id]
@@ -1182,7 +1312,7 @@ end
 
 -- ── Downloaded tab ──────────────────────────────────────────────────────────
 
-local function loadLocal()
+loadLocal = function()
   localSeq += 1
   local seq = localSeq
   localLoading = true
@@ -1198,6 +1328,12 @@ local function loadLocal()
       localError = ""
       localItems = data.items or {}
       localBytes = data.bytes or 0
+      downloadedIds = {}
+      for _, item in ipairs(localItems) do
+        if item.path ~= nil and item.path ~= "" then
+          downloadedIds[item.id] = item.path
+        end
+      end
       -- Original names and favorite state from Immich, for ids not known yet.
       local missing, seen = {}, {}
       for _, item in ipairs(localItems) do
@@ -1397,6 +1533,10 @@ local function localTile(item)
       text, color = tr("applying"), "primary"
     elseif inUse then
       text, color = tr("downloaded.on", { monitors = table.concat(showing, ", ") }), "primary"
+    end
+    local badge = liveBadge(item.kind)
+    if badge ~= nil then
+      table.insert(caption, badge)
     end
     table.insert(caption, ui.label({ text = text, fontSize = 11, color = color, maxLines = 1, maxWidth = width - 105 }))
     local preview = function()
@@ -1613,17 +1753,34 @@ local function myTile(item, index)
       openMinePreview(item, true)
     end)
   end
-  local image = ui.image({
-    width = width,
-    height = height,
-    path = item.thumb,
-    fit = "cover",
-    radius = TILE_RADIUS,
-    border = if inUse then "primary" else "outline_variant",
-    borderWidth = if inUse then 3 else 1,
-    tooltip = tooltip,
-    onClick = onClick,
-  })
+  local image
+  if type(item.thumb) == "string" and item.thumb ~= "" then
+    image = ui.image({
+      width = width,
+      height = height,
+      path = item.thumb,
+      fit = "cover",
+      radius = TILE_RADIUS,
+      border = if inUse then "primary" else "outline_variant",
+      borderWidth = if inUse then 3 else 1,
+      tooltip = tooltip,
+      onClick = onClick,
+    })
+  else
+    -- No thumbnail (a video without ffmpeg installed): a plain tile with its mark.
+    image = ui.column({
+      width = width,
+      height = height,
+      radius = TILE_RADIUS,
+      fill = "surface_container",
+      border = if inUse then "primary" else "outline_variant",
+      borderWidth = if inUse then 3 else 1,
+      align = "center",
+      justify = "center",
+      tooltip = tooltip,
+      onClick = onClick,
+    }, { ui.glyph({ name = if item.kind == "gif" then "gif" else "movie", size = 28, color = "on_surface_variant" }) })
+  end
 
   local caption = {}
   if pendingTrash == item.path then
@@ -1657,6 +1814,10 @@ local function myTile(item, index)
       text, color = tr("downloaded.on", { monitors = table.concat(showing, ", ") }), "primary"
     elseif dims ~= "" then
       text = dims
+    end
+    local badge = liveBadge(item.kind)
+    if badge ~= nil then
+      table.insert(caption, badge)
     end
     table.insert(caption, ui.label({ text = text, fontSize = 11, color = color, maxLines = 1, maxWidth = width - 105 }))
     local preview = function()
@@ -1928,9 +2089,10 @@ local function body()
 end
 
 local function footer()
-  local countText = tr("result_count", { count = #results })
+  local videosOnly = TYPES[libraryTypeIndex] == "videos"
+  local countText = tr(if videosOnly then "result_count_videos" else "result_count", { count = #results })
   if hiddenCount > 0 then
-    countText = tr("result_count_hidden", { count = #results, hidden = hiddenCount })
+    countText = tr(if videosOnly then "result_count_videos_hidden" else "result_count_hidden", { count = #results, hidden = hiddenCount })
   end
   local children = {
     ui.label({
@@ -2118,7 +2280,7 @@ local function wallFilterRow()
     tooltip = tr("filters.clear"),
     enabled = wallFiltersActive(),
     onClick = function()
-      wallColor, wallResIndex, wallAspectIndex = "", 1, 1
+      wallColor, wallResIndex, wallAspectIndex, wallTypeIndex = "", 1, 1, WALL_TYPE_DEFAULT
       persist()
       render()
     end,
@@ -2430,7 +2592,7 @@ local function renderNow()
       ui.label({ text = tr("apply_to"), color = "on_surface_variant" }),
       ui.select({
         key = key,
-        width = 280,
+        width = 215, -- room for the type filter and sort in the same row
         options = targetLabels,
         selectedIndex = targetIndex,
         onChange = "onTargetChanged",
@@ -2527,6 +2689,15 @@ local function renderNow()
       selectedIndex = targetIndex,
       onChange = "onTargetChanged",
     }),
+    ui.glyph({ name = "photo-video", size = 16, color = "on_surface_variant" }),
+    ui.select({
+      key = "library-type",
+      width = 130,
+      options = typeLabels(),
+      selectedIndex = libraryTypeIndex - 1,
+      enabled = common.configured(),
+      onChange = "onLibraryTypeChanged",
+    }),
     ui.spacer({ flexGrow = 1 }),
     ui.glyph({ name = "arrows-sort", size = 16, color = "on_surface_variant" }),
     ui.label({ text = tr("sort.label"), color = "on_surface_variant" }),
@@ -2579,10 +2750,24 @@ local function renderNow()
       mineSwitch(),
       ui.row({ gap = 8, align = "center" }, {
         targetSelect("target-local"),
+        ui.select({
+          key = "wall-type",
+          width = 118,
+          options = typeLabels(),
+          selectedIndex = wallTypeIndex - 1,
+          onChange = function(index, _text)
+            local i = (tonumber(index) or 0) + 1
+            if TYPES[i] ~= nil then
+              wallTypeIndex = i
+              persist()
+              render()
+            end
+          end,
+        }),
         ui.glyph({ name = "arrows-sort", size = 16, color = "on_surface_variant" }),
         ui.select({
           key = "wall-sort",
-          width = 140,
+          width = 125,
           options = sortLabels(),
           selectedIndex = wallSortIndex - 1,
           onChange = function(index, _text)
@@ -2864,6 +3049,16 @@ function onClearFiltersClicked()
   colorFilter = ""
   resolutionIndex = 1
   aspectIndex = 1
+  libraryTypeIndex = LIBRARY_TYPE_DEFAULT
+  onFiltersChanged()
+end
+
+function onLibraryTypeChanged(index, _text)
+  local newIndex = (tonumber(index) or 0) + 1
+  if TYPES[newIndex] == nil or newIndex == libraryTypeIndex then
+    return
+  end
+  libraryTypeIndex = newIndex
   onFiltersChanged()
 end
 
@@ -2948,6 +3143,17 @@ local function restoreUiState()
     end
   end
   favoritesOnly = saved.favoritesOnly == true
+  for i, key in ipairs(TYPES) do
+    if saved.libraryType == key then
+      libraryTypeIndex = i
+    end
+    if saved.wallType == key then
+      wallTypeIndex = i
+    end
+  end
+  if saved.libraryType == nil and saved.media == "videos" then
+    libraryTypeIndex = 3 -- the 1.27 development "Videos" button
+  end
   localStarsOnly = saved.downloadedFavoritesOnly == true
   if saved.mode == "favorites" then
     -- The old Favorites mode is now Recent + the Favorites toggle.
@@ -3050,6 +3256,28 @@ noctalia.state.watch("previewApplied", function(value)
   if value.target == target then
     currentId = value.id
   end
+  render()
+end)
+
+-- The service started or stopped a video wallpaper: "Now showing" and the tile
+-- marks follow.
+-- The preview's Download button saved an item: mark its tile, list it in My wallpapers.
+noctalia.state.watch("libraryDownloaded", function(value)
+  if type(value) == "table" and type(value.id) == "string" then
+    downloadedIds[value.id] = downloadedIds[value.id] or true
+    loadLocal()
+  end
+end)
+
+noctalia.state.watch("live", function(value)
+  local live = if type(value) == "table" then value else {}
+  for connector, path in pairs(appliedPaths) do
+    -- A video this panel applied that is no longer playing there: trust Noctalia again.
+    if common.liveKind(path) ~= nil and live[connector] == nil then
+      appliedPaths[connector] = nil
+    end
+  end
+  refreshCurrent()
   render()
 end)
 

@@ -1,5 +1,36 @@
 # Changelog
 
+## 1.27.0
+
+### Added
+- **Video and GIF wallpapers**, played with [mpvpaper](https://github.com/GhostNaN/mpvpaper):
+  - **Type filter** next to Apply to, in both tabs: All types / Images / Videos (library starts on Images,
+    My wallpapers on All types). GIFs count as images, as in Immich, but play animated.
+  - My wallpapers lists videos (mp4, webm, mov, mkv, m4v, avi) and GIFs from both folders, and **Add images…**
+    accepts them.
+  - Tiles show a film / GIF mark, and videos their length.
+  - The preview plays videos and GIFs, muted and looping, also in the monitor view with the chosen fill (and
+    crop): local files directly, Immich library videos streamed without downloading (through a local relay that
+    adds the API key, so it is never on a command line). They are downloaded only when set as wallpaper.
+  - Clicking one plays it on the chosen monitor(s): looping, muted by default, filled like Noctalia's fill mode.
+    Noctalia's own wallpaper there becomes a still frame of the video (so the theme colours follow it) and is
+    hidden while the video plays.
+  - Setting any other wallpaper on that monitor, from anywhere, stops the video. Videos are restored after a
+    Noctalia restart or a monitor reconnect.
+  - **Edit video** in the preview (or double-click a video tile): volume with mute, and the fill type
+    (Default, Fill, Fit, Stretch, Center), remembered per video.
+  - In Fill mode a video can be cropped like a photo: drag to move it, scroll to zoom (100–500%), or use the
+    sliders. The wallpaper shows exactly that part (mpv `video-zoom` / `video-pan`).
+  - New settings: **Play Sound of Video Wallpapers** (off) and **Pause Video Wallpapers When Hidden** (on).
+  - New IPC events: `set-live "<monitor|all> <path>"` and `stop-live`.
+  - Needs `mpvpaper` (AUR) and `ffmpeg`; everything else works without them.
+
+- **Download** button in the Immich library (each tile and the preview bar) for photos and videos: saves to the
+  download folder without applying; downloaded items get a check mark and their previews use the local file.
+
+### Changed
+- Counts in My wallpapers say "wallpapers" (they include videos), and the library says "videos" in video mode.
+
 ## 1.26.0
 
 ### Changed

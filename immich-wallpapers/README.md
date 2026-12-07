@@ -3,7 +3,8 @@
 Pick wallpapers straight from your [Immich](https://immich.app) photo library. Search with Immich's smart search
 ("snowy forest at dawn"), by file name, by album, or browse recent and random photos, optionally limited to your
 Immich favorites. Sort the results by color, aspect ratio or resolution, then click one to set it on all monitors or
-on a specific monitor.
+on a specific monitor. Videos and animated GIFs (from Immich or your own folders) can be set as moving wallpapers too,
+played with [mpvpaper](https://github.com/GhostNaN/mpvpaper).
 
 > [!CAUTION]
 > **Fully vibe coded.** This plugin was written entirely with AI assistance (Claude Code). Everyone is free to use,
@@ -245,10 +246,10 @@ The photo on the selected monitor is outlined and labelled *Current wallpaper*.
   marks it as a favorite inside the plugin only, separate from Immich favorites. **Favorites** in My wallpapers
   shows the starred ones from both lists together. Deleting a downloaded wallpaper only removes the local files
   (the original, its crops and upscaled copies), never the photo on the Immich server.
-- **System wallpapers** (the Show system wallpapers switch in My wallpapers): your own images (jpg, png, webp, bmp) from your Noctalia wallpaper folder, or the folder set
-  in **My Wallpapers Folder**; the Immich download folder, hidden folders and videos are left out, subfolders one
-  level deep are included. **Add images…** opens a file chooser (zenity, kdialog or yad) and copies the picked
-  images in. Click to set, double-click for the crop editor (crops go to a hidden `.crops` folder there), trash
+- **System wallpapers** (the Show system wallpapers switch in My wallpapers): your own images (jpg, png, webp, bmp),
+  videos and GIFs from your Noctalia wallpaper folder, or the folder set in **My Wallpapers Folder**; the Immich
+  download folder and hidden folders are left out, subfolders one level deep are included. **Add images…** opens a
+  file chooser (zenity, kdialog or yad) and copies the picked images or videos in. Click to set, double-click for the crop editor (crops go to a hidden `.crops` folder there), trash
   button moves a file to the trash (asks first; not while in use).
 - **Wallpapers** (My wallpapers, marked Local): every photo saved in the download folder, newest first, one
   tile per photo. Crops made in the preview are never listed separately: they belong to their photo's tile, which
@@ -283,11 +284,45 @@ The photo on the selected monitor is outlined and labelled *Current wallpaper*.
   too. Nothing changes in Immich. The grid refreshes when you go back.
   At the bottom, **About** shows the installed plugin version and your Immich server's version.
 
+- **Type filter** (next to **Apply to**, in both tabs): *All types*, *Images* or *Videos*. The library starts on
+  *Images* (as before videos were supported), My wallpapers on *All types*. GIFs count as images, as in Immich, but
+  play animated. **Clear filters** resets it.
+- **Videos and GIFs (moving wallpapers)**: pick *Videos* in the type filter to see your Immich videos; animated GIFs
+  show up among the photos. My wallpapers lists the videos (mp4, webm, mov, mkv, m4v, avi) and GIFs in both folders
+  too. Their tiles carry a film or GIF mark, and videos their length. Click one to set it like a photo: it is
+  downloaded if needed, then played with **mpvpaper** on that monitor (looping, muted unless **Play Sound of Video
+  Wallpapers** is on, filled like Noctalia's wallpaper fill mode). Noctalia's own wallpaper on
+  that monitor is set to a still frame of the video, so your theme colours still follow it, and is hidden while the
+  video plays. Setting any other wallpaper on that monitor (here, in Noctalia's wallpaper panel, from the command
+  line…) stops the video within a couple of seconds. Videos come back after a Noctalia restart or a monitor
+  reconnect. The preview **plays** videos and GIFs, looping and without sound, decoded by `ffmpeg`
+  (GPU-accelerated where available): from the file when it is on this computer, otherwise **streamed from Immich**
+  without downloading (the grid thumbnail shows until the first frames arrive; a server can take a few seconds on
+  the first request for a video). Nothing is downloaded until **Set as wallpaper** (or **Download**). The stream
+  goes through a small relay on `127.0.0.1` that adds the API key, so the key never appears on a command line. No crop editor or upscaling for videos. Needs `mpvpaper`,
+  and `ffmpeg` for thumbnails, still frames and the moving preview.
+- **Edit video** (preview bar of a video or GIF; double-clicking its tile opens it directly): a **volume** slider with
+  a mute button, and how the video fills the screen: *Default* (Noctalia's fill mode), *Fill* (cover the screen,
+  cropping), *Fit* (whole video, with bars), *Stretch* or *Center* (actual size). The monitor view plays the video
+  with the chosen fill, so you see the result before applying it. In *Fill* (also *Default* when Noctalia's mode is
+  crop) the video can be cropped like a photo: **drag it** to move it, **scroll** to zoom (100–500%) around the
+  pointer, or use the zoom and position sliders; **Center** and **Reset** undo. While you move it, the preview shows
+  the new crop at once from a still frame and the video catches up a moment later; the wallpaper then uses mpv's
+  `video-zoom` / `video-pan` to show exactly that part. **Set as wallpaper** applies both; they are remembered for that video (by Immich id, or by file path) and
+  used again whenever it is set, also from a tile click. Saved in `live-prefs.json` in the plugin's data directory.
+
+- **Download** (Immich library): the download button under every photo or video, and in the preview bar, saves it
+  to the download folder without setting it as wallpaper; it then shows a check mark and appears in My wallpapers.
+  Previews of already downloaded items use the local file.
+
 Right-clicking the bar widget sets a random photo on every monitor.
 
 ## Requirements
 
 - `python3` (standard library only), which runs `scripts/immich.py` to talk to the Immich API.
+- For video and GIF wallpapers (optional): [`mpvpaper`](https://github.com/GhostNaN/mpvpaper) (it uses `mpv`) and
+  `ffmpeg`. On Arch, `mpvpaper` is in the AUR (e.g. `yay -S mpvpaper`) and `ffmpeg` in the official repos
+  (`sudo pacman -S ffmpeg`).
 
 ## Settings
 
@@ -302,6 +337,8 @@ Right-clicking the bar widget sets a random photo on every monitor.
 | Minimum Width | Hide photos narrower than this (pixels, 0 = off) |
 | Results Per Page | Photos fetched per page |
 | Close Panel After Applying | Close the browser after setting a wallpaper |
+| Play Sound of Video Wallpapers | Video wallpapers play muted unless this is on |
+| Pause Video Wallpapers When Hidden | Pause a video while windows cover the whole screen (mpvpaper's auto-pause), to save CPU and battery |
 
 ## IPC
 
@@ -310,6 +347,8 @@ noctalia msg plugin ryuo/immich-wallpapers:service all random              # sam
 noctalia msg plugin ryuo/immich-wallpapers:service all random-per-monitor  # a different photo per monitor
 noctalia msg plugin ryuo/immich-wallpapers:service all test-connection     # test the server connection
 noctalia msg plugin ryuo/immich-wallpapers:service all toggle              # open/close the browser
+noctalia msg plugin ryuo/immich-wallpapers:service all set-live "DP-1 /path/to/video.mp4"  # play a video / GIF ("all" = every monitor)
+noctalia msg plugin ryuo/immich-wallpapers:service all stop-live           # stop every video wallpaper
 ```
 
 ## Notes
@@ -323,5 +362,12 @@ noctalia msg plugin ryuo/immich-wallpapers:service all toggle              # ope
 - Files: chosen photos are saved as `immich_<asset-id>.<ext>` in the download directory and reused afterwards.
   Thumbnails are cached in `~/.cache/noctalia/immich-wallpapers/thumbs`; full-size previews in `…/full` (the 30 most
   recently viewed are kept; photos already in your download folder are reused, not downloaded again).
+- Video wallpapers: the plugin only ever stops mpvpaper processes it started itself (they carry the mpv title
+  `immich-wallpapers-live`). The playing videos are remembered in `live-wallpapers.json` in the plugin's data
+  directory; still frames are cached in `~/.cache/noctalia/immich-wallpapers/live/posters`, and mpvpaper's output in
+  `…/live/<monitor>.log`. Turning the plugin off leaves a playing video running (Noctalia can't show its own
+  wallpaper again from a plugin that is being turned off, so stopping it would leave that monitor blank); the
+  plugin takes it over again when turned back on, or after a Noctalia restart Noctalia's own wallpaper (the still
+  frame) covers it.
 - The connection settings are written to `connection.json` in the plugin's data directory
   (`~/.local/state/noctalia/plugins/data/…`) so the API key is never passed on a command line.

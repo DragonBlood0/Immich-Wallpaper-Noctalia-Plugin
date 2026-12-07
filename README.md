@@ -2,7 +2,7 @@
 
 A [Noctalia](https://noctalia.dev) v5 plugin that turns your [Immich](https://immich.app) photo library into a
 wallpaper picker: smart search, albums and favorites, color / resolution / aspect filters, a per-monitor crop editor,
-optional Upscayl upscaling, and a tab for your local wallpapers.
+optional Upscayl upscaling, a tab for your local wallpapers, and video / GIF wallpapers played with mpvpaper.
 
 ![Immich Wallpapers](immich-wallpapers/thumbnail.webp)
 

@@ -203,6 +203,10 @@ function M.searchArgs(mode, query, albumId, page, favoritesOnly, filters)
       table.insert(args, "--exclude-albums")
       table.insert(args, table.concat(filters.excludeAlbums, ","))
     end
+    if filters.media == "videos" then
+      table.insert(args, "--media")
+      table.insert(args, "videos")
+    end
     if (filters.minResW or 0) > 0 or (filters.minResH or 0) > 0 then
       table.insert(args, "--min-res-w")
       table.insert(args, tostring(math.floor(filters.minResW or 0)))
@@ -392,7 +396,58 @@ function M.currentAssetId(target, getPath)
   return id
 end
 
-function M.setWallpaper(path, target)
+-- ── Live wallpapers (videos / GIFs, played by mpvpaper) ─────────────────────
+
+local LIVE_EXTS = { mp4 = "video", webm = "video", mov = "video", mkv = "video", m4v = "video", avi = "video", gif = "gif" }
+
+-- "video", "gif", or nil for a still image (by file extension).
+function M.liveKind(path)
+  if type(path) ~= "string" then
+    return nil
+  end
+  local ext = string.match(path, "%.(%w+)$")
+  return if ext ~= nil then LIVE_EXTS[string.lower(ext)] else nil
+end
+
+-- What the service is playing: { [connector] = { video, poster } } (shared state,
+-- kept up to date by service.luau).
+function M.liveState()
+  local live = noctalia.state.get("live")
+  return if type(live) == "table" then live else {}
+end
+
+-- The video playing on `connector`, if Noctalia's own wallpaper there is still the
+-- poster frame the service set for it (anything else means it was replaced).
+function M.liveVideoFor(connector, noctaliaPath)
+  local entry = M.liveState()[connector]
+  if type(entry) ~= "table" or entry.poster == nil then
+    return nil
+  end
+  local current = noctaliaPath or noctalia.wallpaperPath(connector)
+  return if current == entry.poster then entry.video else nil
+end
+
+local liveSeq = 0
+-- liveOpts (videos / GIFs only): { volume = 0..100, fill = "crop"|"fit"|"stretch"|"center"|"",
+-- zoom = 1..5, px / py = 0..1 (Fill-mode crop) }
+-- from the preview's video editor; nil keeps what was chosen for this video before.
+function M.setWallpaper(path, target, liveOpts)
+  if M.liveKind(path) ~= nil then
+    -- The service owns the players (panel and preview scripts unload on close).
+    liveSeq += 1
+    local opts = if type(liveOpts) == "table" then liveOpts else {}
+    noctalia.state.set("liveRequest", {
+      path = path,
+      target = target or M.ALL_OUTPUTS,
+      volume = opts.volume,
+      fill = opts.fill,
+      zoom = opts.zoom,
+      px = opts.px,
+      py = opts.py,
+      seq = `{os.time()}-{os.clock()}-{liveSeq}`,
+    })
+    return
+  end
   if target == nil or target == M.ALL_OUTPUTS then
     noctalia.setWallpaper(path)
   else
@@ -411,7 +466,7 @@ function M.downloadAsset(assetId, onDone)
 end
 
 -- Downloads (or reuses) the asset and sets it as wallpaper. onDone(ok, err, path).
-function M.applyAsset(assetId, target, onDone)
+function M.applyAsset(assetId, target, onDone, liveOpts)
   M.downloadAsset(assetId, function(data)
     if data.error ~= nil then
       noctalia.notifyError(tr("title"), tr("errors.apply_failed", { error = data.error }))
@@ -420,7 +475,7 @@ function M.applyAsset(assetId, target, onDone)
       end
       return
     end
-    M.setWallpaper(data.path, target)
+    M.setWallpaper(data.path, target, liveOpts)
     if onDone then
       onDone(true, nil, data.path)
     end

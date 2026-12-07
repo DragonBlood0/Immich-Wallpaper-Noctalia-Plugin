@@ -42,6 +42,36 @@ local fitMonitor = nil -- connector picked in the monitor view (when applying to
 local targetOverride = nil -- monitor (or all) picked with "Apply to" in the editor
 -- crop editor
 local editing = false
+-- video editor (videos / GIFs): volume and how the video fills the screen
+local videoEditing = false
+local videoVolume = nil -- 0..100, set on first use (saved choice, else the plugin setting)
+local videoFill = nil -- "" = Noctalia's fill mode, else "crop" / "fit" / "stretch" / "center"
+local lastVolume = 60 -- restored by unmuting
+local downloadBusy = false -- the Download button is saving this item
+-- Fill-mode crop of a video (same meaning as a photo crop): zoom 1..5, px / py 0..1
+local videoZoom, videoPx, videoPy = 1, 0.5, 0.5
+local videoDrag = nil -- { x, y, px, py } while the video is dragged in the monitor view
+-- Moving preview of a local video / GIF: the helper's "video-stream" decodes it with
+-- ffmpeg into a ui.pixelStream (no sound).
+local videoStreamRunning = false
+local videoStreamFailed = false
+local videoParamsKey = nil
+
+local function videoStreamFiles()
+  local dir = noctalia.pluginDataDir()
+  if dir == nil then
+    return nil, nil
+  end
+  return dir .. "/video.sock", dir .. "/video-params.json"
+end
+
+local function stopVideoStream()
+  local _, params = videoStreamFiles()
+  if params ~= nil and videoStreamRunning then
+    noctalia.writeFile(params, '{"quit":true}')
+  end
+  videoParamsKey = nil
+end
 -- Live crop stream: a helper process ("stream") renders the crop into a
 -- ui.pixelStream, which also gives us mouse drag (pan) and wheel (zoom) events.
 local streamRunning = false
@@ -70,6 +100,9 @@ local function beginEditingFromData()
   if data ~= nil and data.startEditing == true then
     viewMode = "monitor"
     editing = true
+  elseif data ~= nil and data.startVideoEditing == true and data.kind ~= nil then
+    viewMode = "monitor"
+    videoEditing = true
   end
 end
 beginEditingFromData()
@@ -141,12 +174,13 @@ local function close()
     return
   end
   closing = true
+  stopVideoStream()
   layer.setNeedsFrameTick(true)
 end
 
 -- Clicks on the backdrop / photo close the preview, except while editing a crop.
 local function backgroundClick()
-  if editing then
+  if editing or videoEditing then
     return
   end
   close()
@@ -155,6 +189,61 @@ end
 local function fillColor()
   local bg = noctalia.getSetting("wallpaper.fill_color")
   return if type(bg) == "string" and bg ~= "" then bg else "#000000"
+end
+
+-- Videos / GIFs play in the preview: from the file when it is on this computer, else
+-- streamed from Immich (nothing is downloaded until "Set as wallpaper").
+local function wantVideoStream()
+  return data ~= nil
+    and data.kind ~= nil
+    and (type(data.localPath) == "string" or type(data.id) == "string")
+    and not videoStreamFailed
+    and not closing
+end
+
+-- Asks the helper for frames of width x height (device pixels) placed with `fill`
+-- ("stretch" for the plain photo view); starts it when needed. Returns the socket.
+local function videoStream(width, height, fill, scale, crop)
+  local sock, params = videoStreamFiles()
+  if sock == nil then
+    return nil
+  end
+  local src = data.localPath
+  if type(src) ~= "string" then
+    src = `immich:{data.id}` .. (if data.kind == "gif" then ":gif" else "")
+  end
+  local values = {
+    src = src,
+    -- what the panel knows already: spares the server slow first requests
+    vw = data.width,
+    vh = data.height,
+    duration = data.duration,
+    thumb = data.thumb,
+    width = math.max(16, math.floor(width)),
+    height = math.max(16, math.floor(height)),
+    fill = fill,
+    scale = scale,
+    bg = fillColor(),
+  }
+  if type(crop) == "table" then
+    values.ratio, values.zoom, values.px, values.py = crop.ratio, crop.zoom, crop.px, crop.py
+  end
+  local key = noctalia.json.encode(values) or ""
+  if key ~= videoParamsKey then
+    videoParamsKey = key
+    noctalia.writeFile(params, key)
+  end
+  if not videoStreamRunning then
+    videoStreamRunning = true
+    common.runHelperDetached({ "video-stream", "--socket", sock, "--params", params }, function(res)
+      videoStreamRunning = false
+      if res.error ~= nil then
+        videoStreamFailed = true -- fall back to the still frame
+        render()
+      end
+    end, 1000)
+  end
+  return sock
 end
 
 local function fmt(n)
@@ -184,6 +273,21 @@ end
 local function applyWithEdits(onDone)
   local id = data.id
   local targetName = data.target or common.ALL_OUTPUTS
+  if data.kind ~= nil then
+    -- Video / GIF: no crops; the video editor's volume and fill go to the player.
+    local opts = if videoVolume ~= nil
+      then { volume = videoVolume, fill = videoFill, zoom = videoZoom, px = videoPx, py = videoPy }
+      else nil
+    if type(data.localPath) == "string" then
+      common.setWallpaper(data.localPath, targetName, opts)
+      onDone(true, { [targetName] = data.localPath }, data.localPath)
+    else
+      common.applyAsset(id, targetName, function(ok, _err, path)
+        onDone(ok, if ok then { [targetName] = path } else nil, path)
+      end, opts)
+    end
+    return
+  end
   local names = {}
   if targetName == common.ALL_OUTPUTS then
     for _, mon in ipairs(monitors()) do
@@ -370,11 +474,38 @@ local function fitTarget()
   return list[1]
 end
 
-local FIT_BY_MODE = { crop = "cover", fit = "contain", stretch = "stretch" }
+local FIT_BY_MODE = { crop = "cover", fit = "contain", stretch = "stretch", center = "contain" }
 
 local function fillMode()
   local mode = noctalia.getSetting("wallpaper.fill_mode")
   return if type(mode) == "string" and mode ~= "" then mode else "crop"
+end
+
+-- The video editor's starting values: what was chosen for this video before (kept by
+-- the service, by Immich id or file path), else muted / full volume per the setting.
+local function ensureVideoSettings()
+  if videoVolume ~= nil then
+    return
+  end
+  local key = data and (data.id or data.localPath)
+  local all = noctalia.state.get("livePrefs")
+  local saved = if type(all) == "table" and key ~= nil and type(all[key]) == "table" then all[key] else {}
+  videoVolume = tonumber(saved.volume) or (if noctalia.getConfig("live_audio") == true then 100 else 0)
+  videoFill = if type(saved.fill) == "string" then saved.fill else ""
+  videoZoom = math.clamp(tonumber(saved.zoom) or 1, 1, 5)
+  videoPx = math.clamp(tonumber(saved.px) or 0.5, 0, 1)
+  videoPy = math.clamp(tonumber(saved.py) or 0.5, 0, 1)
+  if videoVolume > 0 then
+    lastVolume = videoVolume
+  end
+end
+
+-- Fill mode the monitor view shows: the video editor's choice, else Noctalia's.
+local function shownFillMode()
+  if data ~= nil and data.kind ~= nil and videoFill ~= nil and videoFill ~= "" then
+    return videoFill
+  end
+  return fillMode()
 end
 
 -- One-line summary of how the photo lands on the monitor, and its color.
@@ -893,6 +1024,185 @@ local function upscaleToolbar(mon, width)
   }, children)
 end
 
+-- Video crop (Fill mode): the same geometry as photo crops (cropWindow), kept in
+-- videoZoom / videoPx / videoPy and applied with "Set as wallpaper".
+local function videoCropDragTo(mon, x, y)
+  if videoDrag == nil then
+    return
+  end
+  local cw, ch, travelX, travelY = cropWindow(mon, videoZoom)
+  if travelX > 1 then
+    videoPx = math.clamp(videoDrag.px - (x - videoDrag.x) * cw / travelX, 0, 1)
+  end
+  if travelY > 1 then
+    videoPy = math.clamp(videoDrag.py - (y - videoDrag.y) * ch / travelY, 0, 1)
+  end
+  render()
+end
+
+local function setVideoZoom(mon, newZoom, x, y)
+  newZoom = math.clamp(newZoom, 1, 5)
+  if math.abs(newZoom - videoZoom) < 0.0001 then
+    return
+  end
+  x, y = x or 0.5, y or 0.5 -- keep this point of the video under the pointer
+  local cw, ch, travelX, travelY = cropWindow(mon, videoZoom)
+  local vx = travelX * videoPx + x * cw
+  local vy = travelY * videoPy + y * ch
+  local ncw, nch, ntx, nty = cropWindow(mon, newZoom)
+  videoZoom = newZoom
+  videoPx = if ntx > 1 then math.clamp((vx - x * ncw) / ntx, 0, 1) else 0.5
+  videoPy = if nty > 1 then math.clamp((vy - y * nch) / nty, 0, 1) else 0.5
+  render()
+end
+
+local function videoCropToolbar(mon, width)
+  local function iconButton(key, glyph, tooltip, onClick, enabled)
+    return ui.button({ key = key, glyph = glyph, variant = "ghost", controlSize = "sm", tooltip = tooltip, enabled = enabled ~= false, onClick = onClick })
+  end
+  local sliderW = math.max(120, math.floor((width - 520) / 3))
+  return ui.row({ key = "video-crop-bar", width = width, gap = 6, align = "center", paddingH = 2, paddingV = 2 }, {
+    iconButton("video-zoom-out", "zoom-out", tr("edit.zoom_out"), function()
+      setVideoZoom(mon, videoZoom / 1.1)
+    end, videoZoom > 1.0001),
+    ui.slider({
+      key = "video-zoom",
+      width = sliderW,
+      min = 100,
+      max = 500,
+      step = 5,
+      value = videoZoom * 100,
+      controlSize = "sm",
+      onChange = function(value)
+        setVideoZoom(mon, (tonumber(value) or 100) / 100)
+      end,
+    }),
+    iconButton("video-zoom-in", "zoom-in", tr("edit.zoom_in"), function()
+      setVideoZoom(mon, videoZoom * 1.1)
+    end, videoZoom < 4.9999),
+    ui.label({ text = `{math.floor(videoZoom * 100 + 0.5)}%`, fontSize = 12, color = "on_surface_variant", width = 44 }),
+    ui.glyph({ name = "arrows-horizontal", size = 16, color = "on_surface_variant" }),
+    ui.slider({
+      key = "video-pan-x",
+      width = sliderW,
+      min = 0,
+      max = 100,
+      step = 0.5,
+      value = videoPx * 100,
+      controlSize = "sm",
+      onChange = function(value)
+        videoPx = math.clamp((tonumber(value) or 50) / 100, 0, 1)
+        render()
+      end,
+    }),
+    ui.glyph({ name = "arrows-vertical", size = 16, color = "on_surface_variant" }),
+    ui.slider({
+      key = "video-pan-y",
+      width = sliderW,
+      min = 0,
+      max = 100,
+      step = 0.5,
+      value = videoPy * 100,
+      controlSize = "sm",
+      onChange = function(value)
+        videoPy = math.clamp((tonumber(value) or 50) / 100, 0, 1)
+        render()
+      end,
+    }),
+    ui.spacer({ flexGrow = 1 }),
+    ui.button({ key = "video-center", text = tr("edit.center"), glyph = "focus-centered", variant = "ghost", controlSize = "sm", tooltip = tr("edit.center_tooltip"), onClick = function()
+      videoPx, videoPy = 0.5, 0.5
+      render()
+    end }),
+    ui.button({ key = "video-crop-reset", text = tr("edit.reset"), glyph = "rotate", variant = "ghost", controlSize = "sm", onClick = function()
+      videoZoom, videoPx, videoPy = 1, 0.5, 0.5
+      render()
+    end }),
+  })
+end
+
+local FILL_CHOICES = { "", "crop", "fit", "stretch", "center" }
+
+-- Video editor: volume (with mute) on one row, how the video fills the screen on the
+-- other. Nothing changes until "Set as wallpaper".
+local function videoToolbars(width)
+  ensureVideoSettings()
+  local muted = videoVolume <= 0
+  local volumeRow = ui.row({ key = "video-volume-bar", width = width, gap = 8, align = "center", paddingH = 2, paddingV = 2 }, {
+    ui.button({
+      key = "video-mute",
+      glyph = if muted then "volume-off" else "volume",
+      variant = if muted then "secondary" else "ghost",
+      controlSize = "sm",
+      selected = muted,
+      tooltip = tr(if muted then "video.unmute" else "video.mute"),
+      onClick = function()
+        if muted then
+          videoVolume = lastVolume
+        else
+          lastVolume = videoVolume
+          videoVolume = 0
+        end
+        render()
+      end,
+    }),
+    ui.label({ text = tr("video.volume"), fontSize = 12, color = "on_surface_variant" }),
+    ui.slider({
+      key = "video-volume",
+      width = math.max(160, width - 360),
+      min = 0,
+      max = 100,
+      step = 5,
+      value = videoVolume,
+      controlSize = "sm",
+      onChange = function(value)
+        videoVolume = math.floor((tonumber(value) or 0) + 0.5)
+        if videoVolume > 0 then
+          lastVolume = videoVolume
+        end
+        render()
+      end,
+    }),
+    ui.label({ text = if muted then tr("video.muted") else `{videoVolume}%`, fontSize = 12, color = "on_surface_variant", width = 56 }),
+    ui.spacer({ flexGrow = 1 }),
+    ui.button({
+      key = "video-done",
+      text = tr("edit.done"),
+      glyph = "check",
+      variant = "secondary",
+      controlSize = "sm",
+      onClick = function()
+        videoEditing = false
+        render()
+      end,
+    }),
+  })
+  local fillChildren = {
+    ui.glyph({ name = "aspect-ratio", size = 16, color = "on_surface_variant" }),
+    ui.label({ text = tr("video.fill"), fontSize = 12, color = "on_surface_variant" }),
+  }
+  local current = fillMode()
+  for _, choice in ipairs(FILL_CHOICES) do
+    local label = if choice == ""
+      then tr("video.fill_default", { mode = tr(`video.fill_{if table.find(FILL_CHOICES, current) then current else "crop"}`) })
+      else tr(`video.fill_{choice}`)
+    table.insert(fillChildren, ui.button({
+      key = `video-fill-{if choice == "" then "default" else choice}`,
+      text = label,
+      variant = if videoFill == choice then "secondary" else "ghost",
+      controlSize = "sm",
+      selected = videoFill == choice,
+      tooltip = tr(`video.fill_{if choice == "" then "default" else choice}_tooltip`),
+      onClick = function()
+        videoFill = choice
+        render()
+      end,
+    }))
+  end
+  local fillRow = ui.row({ key = "video-fill-bar", width = width, gap = 6, align = "center", paddingH = 2, paddingV = 2 }, fillChildren)
+  return volumeRow, fillRow
+end
+
 local function editToolbar(mon, width)
   local edit = editFor(mon)
   local function iconButton(key, glyph, tooltip, onClick)
@@ -972,10 +1282,11 @@ end
 -- Monitor frame with the photo filled into it. Returns the node and its width.
 local function monitorView(screenW, screenH, zoom, imagePath, mon, showTabs)
   local innerW, innerH = screenArea(screenW, screenH, mon, showTabs)
+  local baseW, baseH = innerW, innerH -- before the opening zoom: the stream keeps one size
   innerW = math.max(1, math.floor(innerW * zoom))
   innerH = math.max(1, math.floor(innerH * zoom))
 
-  local mode = fillMode()
+  local mode = shownFillMode()
   local bg = fillColor()
   -- A crop edit shows its rendered crop (already the monitor's exact shape).
   local edited = mon ~= nil and edits[mon.name] ~= nil and editImages[mon.name] ~= nil
@@ -1017,6 +1328,41 @@ local function monitorView(screenW, screenH, zoom, imagePath, mon, showTabs)
         end
       end,
     }))
+  elseif mon ~= nil and wantVideoStream() then
+    -- The video, moving, placed the way the chosen fill will place it on this monitor.
+    local output = thisOutput()
+    local k = realScale(output)
+    local fill = mode
+    if fill ~= "fit" and fill ~= "stretch" and fill ~= "center" then
+      fill = "crop"
+    end
+    local crop = if fill == "crop" then { ratio = mon.width / mon.height, zoom = videoZoom, px = videoPx, py = videoPy } else nil
+    local sock = videoStream(baseW * k, baseH * k, fill, baseW * k / math.max(1, mon.width), crop)
+    local node = { key = "video-monitor", path = sock, width = innerW, height = innerH, radius = 3 }
+    if videoEditing and fill == "crop" then
+      -- Drag to move the video, wheel to zoom around the pointer (like photo crops).
+      node.onPointerDown = function(x, y)
+        videoDrag = { x = tonumber(x) or 0.5, y = tonumber(y) or 0.5, px = videoPx, py = videoPy }
+      end
+      node.onPointerMove = function(x, y)
+        pointerX, pointerY = tonumber(x) or pointerX, tonumber(y) or pointerY
+        videoCropDragTo(mon, pointerX, pointerY)
+      end
+      node.onPointerUp = function(x, y)
+        videoCropDragTo(mon, tonumber(x) or pointerX, tonumber(y) or pointerY)
+        videoDrag = nil
+      end
+      node.onPointerCancel = function()
+        videoDrag = nil
+      end
+      node.onScroll = function(_dx, dy)
+        local steps = tonumber(dy) or 0
+        if steps ~= 0 then
+          setVideoZoom(mon, videoZoom * (1.1 ^ -steps), pointerX, pointerY)
+        end
+      end
+    end
+    table.insert(screenContent, ui.pixelStream(node))
   elseif type(path) == "string" and path ~= "" then
     table.insert(screenContent, ui.image({
       key = "fit-photo",
@@ -1139,6 +1485,10 @@ render = function()
   local photo
   if inMonitor then
     photo, viewWidth = monitorView(screenW, screenH, zoom, imagePath, mon, tabRows)
+  elseif wantVideoStream() then
+    local k = realScale(output)
+    local sock = videoStream(fullW * k, fullH * k, "stretch", 1)
+    photo = ui.pixelStream({ key = "video-photo", path = sock, width = imageW, height = imageH, radius = 10 })
   elseif type(imagePath) == "string" and imagePath ~= "" then
     photo = ui.image({
       key = "photo",
@@ -1182,6 +1532,9 @@ render = function()
   if data.error ~= nil and data.error ~= "" then
     status = tr("preview.failed")
     statusColor = "error"
+  elseif data.kind == "video" or data.kind == "gif" then
+    -- No full-size image for these: the still frame stands in for the moving wallpaper.
+    status = tr(if data.kind == "video" then "preview.live_video" else "preview.live_gif")
   elseif not hasFull then
     status = tr("preview.loading")
   elseif inMonitor and editError ~= nil then
@@ -1199,8 +1552,8 @@ render = function()
     table.insert(info, ui.label({ text = status, fontSize = 12, color = statusColor, maxLines = 1, maxWidth = 460 }))
     table.insert(info, ui.spacer({ flexGrow = 1 }))
   end
-  -- Crop editor toggle.
-  if #monitors() > 0 then
+  -- Crop editor toggle (not for videos / GIFs, which mpvpaper fills to the screen).
+  if #monitors() > 0 and data.kind == nil then
     local edited = mon ~= nil and edits[mon.name] ~= nil
     table.insert(info, ui.button({
       key = "edit",
@@ -1218,6 +1571,24 @@ render = function()
         else
           startEditing(if inMonitor then mon else fitTarget())
         end
+      end,
+    }))
+  elseif #monitors() > 0 then
+    table.insert(info, ui.button({
+      key = "edit-video",
+      text = tr("video.edit"),
+      glyph = "adjustments-horizontal",
+      variant = "ghost",
+      controlSize = "sm",
+      selected = videoEditing,
+      tooltip = tr("video.edit_tooltip"),
+      onClick = function()
+        videoEditing = not videoEditing
+        if videoEditing then
+          ensureVideoSettings()
+          viewMode = "monitor" -- show how the chosen fill lands on the monitor
+        end
+        render()
       end,
     }))
   end
@@ -1246,6 +1617,35 @@ render = function()
       tooltip = tr("preview.view_monitor"),
       onClick = function()
         setViewMode("monitor")
+      end,
+    }))
+  end
+  -- Download (library items not on this computer yet): save without applying.
+  if type(data.id) == "string" and type(data.localPath) ~= "string" then
+    local done = data.downloaded == true
+    table.insert(info, ui.button({
+      key = "download",
+      text = tr(if done then "download.done_short" elseif downloadBusy then "download.busy" else "download.button"),
+      glyph = if done then "circle-check" else "download",
+      variant = "ghost",
+      controlSize = "sm",
+      enabled = not done and not downloadBusy,
+      tooltip = tr("download.tooltip"),
+      onClick = function()
+        downloadBusy = true
+        render()
+        local id = data.id
+        common.downloadAsset(id, function(res)
+          downloadBusy = false
+          if res.error ~= nil then
+            noctalia.notifyError(tr("title"), tr("download.failed", { error = res.error }))
+          elseif data ~= nil and data.id == id then
+            data.downloaded = true
+            noctalia.notify(tr("title"), tr("download.saved", { name = data.name or "", dir = common.downloadDir() }))
+            noctalia.state.set("libraryDownloaded", { id = id, at = os.clock() }) -- the panel marks the tile
+          end
+          render()
+        end)
       end,
     }))
   end
@@ -1292,6 +1692,24 @@ render = function()
       upscaleToolbar(mon, innerW),
       ui.row({ key = "bar", width = innerW, gap = 10, align = "center", paddingH = 2, paddingV = 2 }, info),
     }))
+  elseif videoEditing and data.kind ~= nil then
+    local innerW = boxW - 2 * BOX_PAD
+    local volumeRow, fillRow = videoToolbars(innerW)
+    local rows = { volumeRow, fillRow }
+    local cropMon = if inMonitor then mon else fitTarget()
+    if shownFillMode() == "crop" and cropMon ~= nil then
+      table.insert(rows, videoCropToolbar(cropMon, innerW)) -- move / zoom, like a photo crop
+    end
+    table.insert(rows, ui.row({ key = "bar", width = innerW, gap = 10, align = "center", paddingH = 2, paddingV = 2 }, info))
+    table.insert(children, ui.column({
+      key = "editor-box",
+      width = boxW,
+      gap = 6,
+      align = "stretch",
+      fill = "surface",
+      radius = 12,
+      padding = BOX_PAD,
+    }, rows))
   else
     table.insert(children, ui.row({
       key = "bar",

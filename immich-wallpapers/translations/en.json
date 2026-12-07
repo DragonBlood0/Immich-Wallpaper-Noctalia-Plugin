@@ -12,6 +12,7 @@
   "loading_more": "Loading…",
   "load_more": "Load more",
   "result_count": "{count} photos",
+  "result_count_videos": "{count} videos",
   "refresh": "Refresh",
   "settings_button": "Settings",
   "open_settings": "Open settings",
@@ -36,6 +37,9 @@
     "connecting": "Connecting…",
     "connected": "{user} · Immich v{version}",
     "connected_no_user": "Connected · Immich v{version}"
+  },
+  "live": {
+    "failed": "Couldn't start the video wallpaper: {error}"
   },
   "about": {
     "title": "About",
@@ -106,6 +110,14 @@
       "label": "Close Panel After Applying",
       "description": "Close the browser as soon as a wallpaper is set"
     },
+    "live_audio": {
+      "label": "Play Sound of Video Wallpapers",
+      "description": "Video wallpapers play muted unless this is on"
+    },
+    "live_pause_hidden": {
+      "label": "Pause Video Wallpapers When Hidden",
+      "description": "Pause the video while windows cover the whole screen, to save CPU and battery"
+    },
     "glyph": {
       "label": "Bar Glyph"
     },
@@ -115,6 +127,7 @@
     }
   },
   "result_count_hidden": "{count} photos ({hidden} checked and filtered out)",
+  "result_count_videos_hidden": "{count} videos ({hidden} checked and filtered out)",
   "test": {
     "title": "Immich connection",
     "ok": "Connected: {status}",
@@ -195,11 +208,16 @@
     "aspect": {
       "any": "Any aspect ratio",
       "monitor": "Match monitor ({size})"
-    }
+    },
+    "type_all": "All types",
+    "type_images": "Images",
+    "type_videos": "Videos"
   },
   "preview": {
     "open": "View full size (left or right click)",
     "loading": "Loading full resolution…",
+    "live_video": "Video · plays as a moving wallpaper (mpvpaper)",
+    "live_gif": "Animated GIF · plays as a moving wallpaper (mpvpaper)",
     "actual_size": "Actual size",
     "scaled": "Scaled to {percent}% to fit the screen",
     "failed": "Could not load the full-resolution photo",
@@ -257,7 +275,7 @@
   "downloaded": {
     "loading": "Looking for downloaded wallpapers…",
     "empty": "No downloaded wallpapers yet. Photos you set as wallpaper are saved here.",
-    "summary": "{count} photos · {size}",
+    "summary": "{count} wallpapers · {size}",
     "open_folder": "Open folder",
     "on": "On {monitors}",
     "in_use": "In use as wallpaper (or a crop of it is), can't delete",
@@ -274,7 +292,7 @@
     "loading": "Looking for your wallpapers…",
     "empty": "No wallpapers of your own yet. Add images, or copy them into the folder.",
     "add": "Add images…",
-    "summary": "{count} images · {size}",
+    "summary": "{count} wallpapers · {size}",
     "folder_hint": "{dir}  (the Immich download folder and videos are left out)",
     "imported": "Added {count} wallpaper(s) to My wallpapers",
     "import_failed": "Could not add images: {error}",
@@ -293,7 +311,7 @@
     "system_toggle_tooltip": "Show your own wallpapers folder instead of the wallpapers downloaded from Immich",
     "open_system_folder": "Open the system wallpapers folder",
     "no_filter_match": "No wallpapers match these filters ({count} hidden). Change or clear the filters.",
-    "summary_filtered": "{shown} of {count} photos · {size}"
+    "summary_filtered": "{shown} of {count} wallpapers · {size}"
   },
   "upscale": {
     "title": "Upscale",
@@ -314,5 +332,33 @@
     "retry": "Retry",
     "retrying": "Connecting…",
     "open_mine": "My wallpapers"
+  },
+  "video": {
+    "edit": "Edit video",
+    "edit_tooltip": "Volume and how the video fills the screen (applied with Set as wallpaper)",
+    "volume": "Volume",
+    "mute": "Mute",
+    "unmute": "Unmute",
+    "muted": "Muted",
+    "fill": "Fill",
+    "fill_default": "Default ({mode})",
+    "fill_default_tooltip": "Follow Noctalia's wallpaper fill mode",
+    "fill_crop": "Fill",
+    "fill_crop_tooltip": "Fill the screen, cutting off what doesn't fit",
+    "fill_fit": "Fit",
+    "fill_fit_tooltip": "Show the whole video, with bars where the shape differs",
+    "fill_stretch": "Stretch",
+    "fill_stretch_tooltip": "Stretch to the screen's shape (distorts)",
+    "fill_center": "Center",
+    "fill_center_tooltip": "Actual size, centred (no scaling)"
+  },
+  "download": {
+    "button": "Download",
+    "tooltip": "Save to the download folder without setting it as wallpaper",
+    "busy": "Downloading…",
+    "done": "Downloaded (in My wallpapers)",
+    "done_short": "Downloaded",
+    "saved": "Saved {name} to {dir}",
+    "failed": "Download failed: {error}"
   }
 }

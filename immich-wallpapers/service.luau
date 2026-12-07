@@ -9,6 +9,9 @@
 --     noctalia msg plugin ryuo/immich-wallpapers:service all random-per-monitor
 --     noctalia msg plugin ryuo/immich-wallpapers:service all test-connection
 --     noctalia msg plugin ryuo/immich-wallpapers:service all toggle
+--     noctalia msg plugin ryuo/immich-wallpapers:service all set-live "<DP-1|all> /path/video.mp4"
+--     noctalia msg plugin ryuo/immich-wallpapers:service all stop-live
+-- * Live wallpapers: plays videos / GIFs with mpvpaper (see "Live wallpapers" below).
 
 local common = require("./common.luau")
 
@@ -21,13 +24,27 @@ local function connectionSignature()
 end
 
 local lastSignature = connectionSignature()
+local reconcileLive -- defined below
+local restartLivePlayers -- defined below
+local queueLive -- defined below
+
+local function liveSignature()
+  return `{noctalia.getConfig("live_audio") == true}|{noctalia.getConfig("live_pause_hidden") ~= false}|{noctalia.getSetting("wallpaper.fill_mode")}`
+end
+local lastLiveSignature = liveSignature()
 
 function onConfigChanged()
-  local signature = connectionSignature()
-  if signature == lastSignature then
+  reconcileLive(false) -- a monitor's wallpaper may have been replaced
+  local signature = liveSignature()
+  if signature ~= lastLiveSignature then
+    lastLiveSignature = signature
+    restartLivePlayers() -- sound / pause / fill mode changed: apply to what is playing
+  end
+  local connection = connectionSignature()
+  if connection == lastSignature then
     return -- some other setting changed
   end
-  lastSignature = signature
+  lastSignature = connection
   if common.configured() then
     common.testConnection(true)
   end
@@ -94,13 +111,336 @@ noctalia.state.watch("importRequest", function(request)
   end, 500)
 end)
 
-function onIpc(event, _payload)
+-- ── Live wallpapers ─────────────────────────────────────────────────────────
+-- A video / GIF wallpaper is an mpvpaper process on that output, with Noctalia's own
+-- wallpaper surface hidden there. Noctalia's wallpaper is set to a still frame of the
+-- video (the "poster"), so the theme colours follow it and Noctalia remembers it.
+-- When that output's wallpaper later stops being the poster (changed in this plugin,
+-- Noctalia's wallpaper panel, the CLI…), the player is stopped and Noctalia's
+-- wallpaper shown again. Hiding the surface lasts only until Noctalia restarts, so
+-- the players are re-applied at startup and when outputs change.
+
+local dataDir = noctalia.pluginDataDir()
+local LIVE_FILE = if dataDir ~= nil then dataDir .. "/live-wallpapers.json" else nil
+local live = {} -- [connector] = { video, poster, volume?, fill?, zoom?, px?, py? }
+local PREFS_FILE = if dataDir ~= nil then dataDir .. "/live-prefs.json" else nil
+local prefs = {} -- [asset id or path] = { volume, fill }: the preview's video editor choices
+local graceUntil = {} -- [connector] = os.time() until which a fresh apply is not second-guessed
+
+if LIVE_FILE ~= nil and noctalia.fileExists(LIVE_FILE) then
+  local saved = noctalia.json.decode(noctalia.readFile(LIVE_FILE) or "")
+  if type(saved) == "table" then
+    for output, entry in pairs(saved) do
+      if type(output) == "string" and type(entry) == "table" and type(entry.video) == "string" and type(entry.poster) == "string" then
+        live[output] = {
+          video = entry.video,
+          poster = entry.poster,
+          thumb = entry.thumb,
+          volume = tonumber(entry.volume),
+          fill = entry.fill,
+          zoom = tonumber(entry.zoom),
+          px = tonumber(entry.px),
+          py = tonumber(entry.py),
+        }
+      end
+    end
+  end
+end
+if PREFS_FILE ~= nil and noctalia.fileExists(PREFS_FILE) then
+  local saved = noctalia.json.decode(noctalia.readFile(PREFS_FILE) or "")
+  if type(saved) == "table" then
+    prefs = saved
+  end
+end
+noctalia.state.set("livePrefs", prefs)
+
+-- Key for a video's remembered settings: its Immich id when it is a download, so the
+-- library tile and the downloaded file share them; otherwise its path.
+local function prefsKey(path)
+  return common.assetIdFromPath(path) or path
+end
+
+local function publishLive()
+  local copy = {}
+  for output, entry in pairs(live) do
+    copy[output] = {
+      video = entry.video,
+      poster = entry.poster,
+      thumb = entry.thumb,
+      volume = entry.volume,
+      fill = entry.fill,
+      zoom = entry.zoom,
+      px = entry.px,
+      py = entry.py,
+    }
+  end
+  noctalia.state.set("live", copy)
+  if LIVE_FILE ~= nil then
+    noctalia.writeFile(LIVE_FILE, noctalia.json.encode(copy) or "{}")
+  end
+end
+publishLive()
+
+local function fillMode()
+  local mode = noctalia.getSetting("wallpaper.fill_mode")
+  return if type(mode) == "string" and mode ~= "" then mode else "crop"
+end
+
+local function startPlayer(output, entry, onStarted, onFailed)
+  local fill = if type(entry.fill) == "string" and entry.fill ~= "" then entry.fill else fillMode()
+  local volume = tonumber(entry.volume)
+  if volume == nil then
+    volume = if noctalia.getConfig("live_audio") == true then 100 else 0
+  end
+  local args = { "live-start", "--monitor", output, "--path", entry.video, "--fill", fill, "--volume", tostring(math.floor(volume)) }
+  if fill == "crop" and entry.zoom ~= nil then
+    -- Where the video sits (the preview's Fill-mode crop); needs the real pixel size.
+    for _, o in ipairs(common.outputs()) do
+      if o.name == output then
+        local w, h = common.outputPixelSize(o)
+        table.insert(args, "--zoom")
+        table.insert(args, string.format("%.4f", entry.zoom))
+        table.insert(args, "--px")
+        table.insert(args, string.format("%.4f", entry.px or 0.5))
+        table.insert(args, "--py")
+        table.insert(args, string.format("%.4f", entry.py or 0.5))
+        table.insert(args, "--screen-w")
+        table.insert(args, tostring(w))
+        table.insert(args, "--screen-h")
+        table.insert(args, tostring(h))
+      end
+    end
+  end
+  if noctalia.getConfig("live_pause_hidden") ~= false then
+    table.insert(args, "--pause-hidden")
+  end
+  common.runHelper(args, function(data)
+    if data.error ~= nil then
+      noctalia.notifyError(common.tr("title"), common.tr("live.failed", { error = data.error }))
+      if onFailed then
+        onFailed()
+      end
+      return
+    end
+    noctalia.setWallpaperEnabled(output, false)
+    if onStarted then
+      onStarted()
+    end
+  end, 30000)
+end
+
+local function stopPlayer(output)
+  live[output] = nil
+  graceUntil[output] = nil
+  publishLive()
+  common.runHelper({ "live-stop", "--monitor", output }, function(_data) end)
+  noctalia.setWallpaperEnabled(output, true)
+end
+
+-- restart = also (re)start players that should be running (startup, outputs changed,
+-- the periodic health check); otherwise only stop the ones whose wallpaper changed.
+reconcileLive = function(restart)
+  local present = {}
+  for _, output in ipairs(common.outputs()) do
+    present[output.name] = true
+  end
+  local now = os.time()
+  for output, entry in pairs(live) do
+    if present[output] and (graceUntil[output] == nil or now >= graceUntil[output]) then
+      if noctalia.wallpaperPath(output) ~= entry.poster or not noctalia.fileExists(entry.video) then
+        stopPlayer(output)
+      elseif restart then
+        startPlayer(output, entry)
+      end
+    end
+  end
+end
+
+restartLivePlayers = function()
+  for output, entry in pairs(live) do
+    common.runHelper({ "live-stop", "--monitor", output }, function(_data)
+      startPlayer(output, entry)
+    end)
+  end
+end
+
+-- Applies run one at a time per output, and only the newest request counts: switching
+-- quickly used to let a slower, older video start finish last and replace the newer
+-- choice (or a photo set meanwhile). A job takes the output over only if it is still
+-- the latest request and nobody set another wallpaper there while it was starting.
+local pendingLive = {} -- [output] = { path, before } waiting to run (newest replaces older)
+local runningLive = {} -- [output] = true while a job runs
+
+local function runNextLive(output)
+  local job = pendingLive[output]
+  if job == nil then
+    runningLive[output] = nil
+    return
+  end
+  pendingLive[output] = nil
+  runningLive[output] = true
+  local function stillWanted()
+    return pendingLive[output] == nil and noctalia.wallpaperPath(output) == job.before
+  end
+  local function giveUp()
+    -- No newer video queued: whatever was live there before stays as it was.
+    if pendingLive[output] == nil and live[output] ~= nil and noctalia.wallpaperPath(output) == live[output].poster then
+      startPlayer(output, live[output])
+    end
+    runNextLive(output)
+  end
+  common.runHelper({ "live-poster", "--src", job.path }, function(res)
+    if res.error ~= nil then
+      noctalia.notifyError(common.tr("title"), common.tr("live.failed", { error = res.error }))
+      giveUp()
+      return
+    end
+    if not stillWanted() then
+      giveUp()
+      return
+    end
+    local chosen = prefs[prefsKey(job.path)] or {}
+    local entry = {
+      video = job.path,
+      poster = res.path,
+      thumb = res.thumb,
+      volume = chosen.volume,
+      fill = chosen.fill,
+      zoom = chosen.zoom,
+      px = chosen.px,
+      py = chosen.py,
+    }
+    graceUntil[output] = os.time() + 5
+    startPlayer(output, entry, function()
+      if stillWanted() then
+        live[output] = entry
+        publishLive()
+        noctalia.setWallpaper(output, entry.poster) -- theme colours + remembered across restarts
+      elseif pendingLive[output] == nil then
+        -- Another wallpaper was set while this one started: hand the output back.
+        live[output] = nil
+        publishLive()
+        common.runHelper({ "live-stop", "--monitor", output }, function(_data) end)
+        noctalia.setWallpaperEnabled(output, true)
+      end
+      runNextLive(output)
+    end, giveUp)
+  end, 60000)
+end
+
+queueLive = function(output, path)
+  pendingLive[output] = { path = path, before = noctalia.wallpaperPath(output) }
+  if not runningLive[output] then
+    runNextLive(output)
+  end
+end
+
+-- opts: { volume, fill, zoom, px, py } from the preview's video editor (saved for this
+-- video), or nil to use what was saved for it before.
+local function applyLive(path, targets, opts)
+  local key = prefsKey(path)
+  if type(opts) == "table" and (opts.volume ~= nil or opts.fill ~= nil) then
+    prefs[key] = {
+      volume = tonumber(opts.volume),
+      fill = opts.fill,
+      zoom = tonumber(opts.zoom),
+      px = tonumber(opts.px),
+      py = tonumber(opts.py),
+    }
+    noctalia.state.set("livePrefs", prefs)
+    if PREFS_FILE ~= nil then
+      noctalia.writeFile(PREFS_FILE, noctalia.json.encode(prefs) or "{}")
+    end
+  end
+  for _, output in ipairs(targets) do
+    queueLive(output, path)
+  end
+end
+
+noctalia.state.watch("liveRequest", function(request)
+  if type(request) ~= "table" or type(request.path) ~= "string" or request.seq == nil then
+    return
+  end
+  if noctalia.state.get("liveRequestDone") == request.seq then
+    return -- already handled (e.g. before this script was reloaded)
+  end
+  noctalia.state.set("liveRequestDone", request.seq)
+  local targets = {}
+  if request.target == nil or request.target == common.ALL_OUTPUTS then
+    for _, output in ipairs(common.outputs()) do
+      table.insert(targets, output.name)
+    end
+  else
+    targets = { request.target }
+  end
+  applyLive(request.path, targets, {
+    volume = request.volume,
+    fill = request.fill,
+    zoom = request.zoom,
+    px = request.px,
+    py = request.py,
+  })
+end)
+
+function onOutputsChanged()
+  reconcileLive(true)
+end
+
+local ticks = 0
+noctalia.setUpdateInterval(2000)
+function update()
+  ticks += 1
+  reconcileLive(ticks % 15 == 0) -- every 30 s also restart a player that died
+end
+
+-- Startup: players this plugin started but no longer tracks (e.g. left playing when
+-- it was turned off, then the wallpaper changed) are stopped, and Noctalia's own
+-- wallpaper is shown again on those outputs.
+common.runHelper({ "live-status" }, function(data)
+  for output in pairs(if type(data.outputs) == "table" then data.outputs else {}) do
+    if live[output] == nil then
+      common.runHelper({ "live-stop", "--monitor", output }, function(_data) end)
+      noctalia.setWallpaperEnabled(output, true)
+    end
+  end
+  reconcileLive(true)
+end)
+
+-- No onExit cleanup on purpose: Noctalia drops API calls made from onExit, so the
+-- hidden wallpaper surface could not be shown again; stopping the player there would
+-- leave the output blank until Noctalia restarts. Turning the plugin off therefore
+-- leaves a video playing; on the next start the service takes it over again (or
+-- stops it when that output's wallpaper changed meanwhile).
+
+function onIpc(event, payload)
   if event == "random" then
     common.applyRandom(false)
   elseif event == "random-per-monitor" then
     common.applyRandom(true)
   elseif event == "test-connection" then
     common.testConnection(true)
+  elseif event == "set-live" then
+    -- payload: "<connector|all> <path>" (the path may contain spaces)
+    local where, path = string.match(tostring(payload or ""), "^%s*(%S+)%s+(.-)%s*$")
+    if where == nil or path == nil or path == "" or common.liveKind(path) == nil then
+      noctalia.log("immich-wallpapers: set-live expects '<connector|all> <video or GIF path>'")
+      return
+    end
+    local targets = {}
+    for _, output in ipairs(common.outputs()) do
+      if where == "all" or output.name == where then
+        table.insert(targets, output.name)
+      end
+    end
+    if #targets == 0 then
+      noctalia.log(`immich-wallpapers: set-live: unknown output '{where}'`)
+      return
+    end
+    applyLive(path, targets)
+  elseif event == "stop-live" then
+    for output in pairs(live) do
+      stopPlayer(output)
+    end
   elseif event == "toggle" then
     noctalia.togglePanel("ryuo/immich-wallpapers:browser")
   else

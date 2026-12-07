@@ -31,6 +31,26 @@ EXT_BY_MIME = {
     "image/webp": ".webp",
     "image/bmp": ".bmp",
 }
+# Live wallpapers (played with mpvpaper): videos and animated GIFs.
+LIVE_EXT_BY_MIME = {
+    "image/gif": ".gif",
+    "video/mp4": ".mp4",
+    "video/webm": ".webm",
+    "video/quicktime": ".mov",
+    "video/x-matroska": ".mkv",
+    "video/x-m4v": ".m4v",
+    "video/x-msvideo": ".avi",
+}
+VIDEO_EXTS = {".mp4", ".webm", ".mov", ".mkv", ".m4v", ".avi"}
+LIVE_EXTS = VIDEO_EXTS | {".gif"}
+
+
+def live_kind(path):
+    """"video", "gif" or "" (a still image) from the file extension."""
+    ext = os.path.splitext(path)[1].lower()
+    if ext == ".gif":
+        return "gif"
+    return "video" if ext in VIDEO_EXTS else ""
 
 
 class ImmichError(Exception):
@@ -99,7 +119,7 @@ def ensure_reachable():
     _REACHABLE = True
 
 
-def request(method, path, body=None, params=None, raw=False):
+def request(method, path, body=None, params=None, raw=False, extra_headers=None):
     if not BASE_URL:
         raise ImmichError("Immich server URL is not configured")
     if not API_KEY:
@@ -110,6 +130,7 @@ def request(method, path, body=None, params=None, raw=False):
     if params:
         url += "?" + urllib.parse.urlencode(params)
     headers = {"x-api-key": API_KEY, "Accept": "application/json"}
+    headers.update(extra_headers or {})
     data = None
     if body is not None:
         data = json.dumps(body).encode()
@@ -386,15 +407,47 @@ def to_item(a):
         "pixels": w * h,
         "favorite": bool(a.get("isFavorite")),
         "thumb": "",
+        "kind": asset_kind(a),
     }
+    if item["kind"] == "video":
+        secs = duration_seconds(a.get("duration"))
+        if secs:
+            item["duration"] = secs
     item.update(color_fields(a))
     return item
 
 
-def filter_assets(assets, filters):
+def duration_seconds(value):
+    """Video length in seconds: Immich 3 sends milliseconds, older servers "H:MM:SS.ffffff"."""
+    if isinstance(value, (int, float)):
+        return round(value / 1000, 1) if value > 0 else 0
+    if isinstance(value, str) and ":" in value:
+        try:
+            h, m, sec = value.split(":")
+            return round(int(h) * 3600 + int(m) * 60 + float(sec), 1)
+        except ValueError:
+            return 0
+    return 0
+
+
+def asset_kind(a):
+    if a.get("type") == "VIDEO":
+        return "video"
+    mime = (a.get("originalMimeType") or "").lower()
+    name = (a.get("originalFileName") or "").lower()
+    return "gif" if mime == "image/gif" or name.endswith(".gif") else ""
+
+
+def media_type(media):
+    """Immich asset type for --media: "IMAGE", "VIDEO", or None for both."""
+    return {"videos": "VIDEO", "all": None}.get(media, "IMAGE")
+
+
+def filter_assets(assets, filters, asset_type="IMAGE"):
     out = []
     for a in assets:
-        if a.get("type") and a.get("type") != "IMAGE":
+        kind = a.get("type")
+        if kind and (kind != asset_type if asset_type else kind not in ("IMAGE", "VIDEO")):
             continue
         if a.get("isTrashed"):
             continue
@@ -472,10 +525,16 @@ def page_fetcher(args, size):
     """Returns fetch(page) -> (assets, next_page) for the requested mode."""
     mode = args.mode
     query = (args.query or "").strip()
+    asset_type = media_type(args.media)
+
+    def typed(body):
+        if asset_type:
+            body["type"] = asset_type
+        return body
 
     def metadata(extra):
         def fetch(page):
-            body = {"page": page, "size": size, "type": "IMAGE", "withExif": True, "order": "desc"}
+            body = typed({"page": page, "size": size, "withExif": True, "order": "desc"})
             body.update(extra)
             if args.favorites:
                 body["isFavorite"] = True
@@ -490,7 +549,7 @@ def page_fetcher(args, size):
             raise ImmichError("Enter something to search for")
 
         def fetch(page):
-            body = {"query": query, "page": page, "size": size, "type": "IMAGE", "withExif": True}
+            body = typed({"query": query, "page": page, "size": size, "withExif": True})
             if args.favorites:
                 body["isFavorite"] = True
             res = request("POST", "/search/smart", body)
@@ -522,7 +581,8 @@ def page_fetcher(args, size):
                 all_assets = [
                     a
                     for a in (album.get("assets") or [])
-                    if a.get("type", "IMAGE") == "IMAGE" and (a.get("isFavorite") or not args.favorites)
+                    if (asset_type is None or a.get("type", "IMAGE") == asset_type)
+                    and (a.get("isFavorite") or not args.favorites)
                 ]
                 all_assets.reverse()  # newest additions first
                 start = (page - 1) * size
@@ -534,7 +594,7 @@ def page_fetcher(args, size):
     if mode == "random":
 
         def fetch(_page):
-            body = {"size": size, "type": "IMAGE", "withExif": True}
+            body = typed({"size": size, "withExif": True})
             if args.favorites:
                 body["isFavorite"] = True
             try:
@@ -570,7 +630,7 @@ def cmd_search(args):
         assets, nxt = fetch(current)
         scanned += 1
         raw_count += len(assets)
-        items.extend(filter_assets(assets, filters))
+        items.extend(filter_assets(assets, filters, media_type(args.media)))
         if len(items) >= size or nxt is None or not filters.active or scanned >= MAX_SCAN_PAGES:
             break
         current = nxt
@@ -638,14 +698,29 @@ def cmd_download(args):
 
     info = request("GET", f"/assets/{asset_id}") or {}
     mime = (info.get("originalMimeType") or "").lower()
+    live = info.get("type") == "VIDEO" or mime == "image/gif"
 
     attempts = []
-    if args.quality == "original" and mime in WALLPAPER_MIME:
+    if live:
+        # Videos: the original, or Immich's transcoded MP4 (smaller, always plays);
+        # "original" quality tries the original first. GIFs: the original only, else
+        # a still image as a last resort.
+        original = ("original", f"/assets/{asset_id}/original", None)
+        playback = ("playback", f"/assets/{asset_id}/video/playback", None)
+        if mime == "image/gif":
+            attempts.append(original)
+        elif args.quality == "original":
+            attempts += [original, playback]
+        else:
+            attempts += [playback, original]
+    elif args.quality == "original" and mime in WALLPAPER_MIME:
         attempts.append(("original", f"/assets/{asset_id}/original", None))
-    if args.quality in ("original", "fullsize"):
-        attempts.append(("fullsize", f"/assets/{asset_id}/thumbnail", {"size": "fullsize"}))
-    attempts.append(("preview", f"/assets/{asset_id}/thumbnail", {"size": "preview"}))
+    if not live or mime == "image/gif":
+        if args.quality in ("original", "fullsize"):
+            attempts.append(("fullsize", f"/assets/{asset_id}/thumbnail", {"size": "fullsize"}))
+        attempts.append(("preview", f"/assets/{asset_id}/thumbnail", {"size": "preview"}))
 
+    original_ext = os.path.splitext(info.get("originalFileName") or "")[1].lower()
     last_error = None
     for kind, path, params in attempts:
         try:
@@ -654,11 +729,14 @@ def cmd_download(args):
             last_error = e
             continue
         ctype = (resp.headers.get("Content-Type") or "").split(";")[0].strip().lower()
-        if ctype not in EXT_BY_MIME:
+        ext = EXT_BY_MIME.get(ctype) or LIVE_EXT_BY_MIME.get(ctype)
+        if ext is None and live and kind == "original" and original_ext in LIVE_EXTS:
+            ext = original_ext  # e.g. served as application/octet-stream
+        if ext is None:
             resp.close()
-            last_error = ImmichError(f"Unsupported image type {ctype or 'unknown'}")
+            last_error = ImmichError(f"Unsupported media type {ctype or 'unknown'}")
             continue
-        dest = os.path.join(dest_dir, prefix + EXT_BY_MIME[ctype])
+        dest = os.path.join(dest_dir, prefix + ext)
         save_stream(resp, dest)
         if args.keep > 0:
             prune_dir(dest_dir, args.keep, keep_path=dest)
@@ -870,6 +948,8 @@ def local_thumb(path, st):
     thumb = os.path.join(folder, f"{os.path.basename(path)}.{int(st.st_mtime)}.jpg")
     if os.path.exists(thumb):
         return thumb, None
+    if live_kind(path) == "video":
+        return (thumb if video_frame(path, thumb, LOCAL_THUMB_W) else ""), None
     try:
         from PIL import Image, ImageOps
     except ImportError:
@@ -960,7 +1040,65 @@ def save_size_cache():
     os.replace(tmp, cache_path)
 
 
+def media_duration(path):
+    """Length in seconds (ffprobe), 0 if unknown."""
+    try:
+        res = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", path],
+                             capture_output=True, text=True, timeout=20, stdin=subprocess.DEVNULL)
+        return max(0.0, float((res.stdout or "0").strip() or 0))
+    except (OSError, subprocess.SubprocessError, ValueError):
+        return 0.0
+
+
+def video_size(path):
+    """Display width/height of a video's first video stream (ffprobe), rotation applied."""
+    try:
+        res = subprocess.run(
+            ["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries",
+             "stream=width,height:stream_side_data=rotation:stream_tags=rotate", "-of", "json", path],
+            capture_output=True, text=True, timeout=20, stdin=subprocess.DEVNULL,
+        )
+        stream = (json.loads(res.stdout or "{}").get("streams") or [{}])[0]
+    except (OSError, subprocess.SubprocessError, ValueError):
+        return 0, 0
+    w, h = int(stream.get("width") or 0), int(stream.get("height") or 0)
+    rotation = 0
+    for side in stream.get("side_data_list") or []:
+        if "rotation" in side:
+            rotation = int(side["rotation"] or 0)
+    rotation = rotation or int((stream.get("tags") or {}).get("rotate") or 0)
+    return (h, w) if abs(rotation) % 180 == 90 else (w, h)
+
+
+def video_frame(src, dest, width=0):
+    """One frame of a video as a JPEG (ffmpeg): 1 s in, or the first frame of a
+    shorter clip. width > 0 scales it down. Returns True on success."""
+    os.makedirs(os.path.dirname(dest), exist_ok=True)
+    tmp = f"{dest}.{os.getpid()}.part.jpg"
+    for at in ("1", "0"):
+        # -nostdin / DEVNULL: Noctalia's stdin is a terminal, and ffmpeg would block
+        # waiting to read keyboard commands from it.
+        cmd = ["ffmpeg", "-nostdin", "-v", "error", "-y", "-ss", at, "-i", src, "-frames:v", "1"]
+        if width > 0:
+            cmd += ["-vf", f"scale='min({width},iw)':-2"]
+        cmd += ["-q:v", "3", tmp]
+        try:
+            subprocess.run(cmd, capture_output=True, timeout=60, stdin=subprocess.DEVNULL)
+        except (OSError, subprocess.SubprocessError):
+            return False
+        if os.path.exists(tmp) and os.path.getsize(tmp) > 0:
+            os.replace(tmp, dest)
+            return True
+    try:
+        os.remove(tmp)
+    except OSError:
+        pass
+    return False
+
+
 def image_size(path):
+    if live_kind(path) == "video":
+        return video_size(path)
     try:
         from PIL import Image, ImageOps
     except ImportError:
@@ -1028,6 +1166,7 @@ def cmd_local(args):
             "bytes": g["bytes"],
             "mtime": int(g["mtime"]),
             "thumb": thumb,
+            "kind": live_kind(orig[0]) if orig else "",
             **cached_color(thumb),
         }
 
@@ -1178,7 +1317,7 @@ def cmd_infos(args):
 
 
 # ── My wallpapers (the user's own images) ────────────────────────────────────
-MY_EXTS = {".jpg", ".jpeg", ".png", ".webp", ".bmp"}
+MY_EXTS = {".jpg", ".jpeg", ".png", ".webp", ".bmp"} | LIVE_EXTS
 MY_MAX_DEPTH = 2
 
 
@@ -1224,7 +1363,8 @@ def cmd_mine(args):
             "height": h,
             "bytes": st.st_size,
             "mtime": int(st.st_mtime),
-            "thumb": thumb or path,
+            "thumb": thumb or ("" if live_kind(path) == "video" else path),
+            "kind": live_kind(path),
             **cached_color(thumb),
         }
 
@@ -1240,17 +1380,20 @@ def pick_images():
     import shutil
 
     home = os.path.expanduser("~")
-    pattern = "*.jpg *.jpeg *.png *.webp *.bmp *.JPG *.JPEG *.PNG *.WEBP *.BMP"
+    exts = sorted(e.lstrip(".") for e in MY_EXTS)
+    pattern = " ".join(f"*.{e} *.{e.upper()}" for e in exts)
     choosers = []
     if shutil.which("zenity"):
         choosers.append(["zenity", "--file-selection", "--multiple", "--separator=\n",
-                         "--title=Add wallpapers", f"--file-filter=Images | {pattern}", f"--filename={home}/"])
+                         "--title=Add wallpapers", f"--file-filter=Images and videos | {pattern}", f"--filename={home}/"])
     if shutil.which("kdialog"):
         choosers.append(["kdialog", "--title", "Add wallpapers", "--getopenfilename", home,
-                         "image/jpeg image/png image/webp image/bmp", "--multiple", "--separate-output"])
+                         "image/jpeg image/png image/webp image/bmp image/gif video/mp4 video/webm "
+                         "video/quicktime video/x-matroska video/x-m4v video/x-msvideo",
+                         "--multiple", "--separate-output"])
     if shutil.which("yad"):
         choosers.append(["yad", "--file", "--multiple", "--separator=\n", "--title=Add wallpapers",
-                         f"--file-filter=Images | {pattern}", f"--filename={home}/"])
+                         f"--file-filter=Images and videos | {pattern}", f"--filename={home}/"])
     if not choosers:
         return None
     try:
@@ -1455,6 +1598,10 @@ class FrameBuffer:
         self.map.seek(0)
         self.map.write(img.tobytes())
 
+    def write_raw(self, data):
+        self.map.seek(0)
+        self.map.write(data)
+
     def close(self):
         self.map.close()
         os.close(self.fd)
@@ -1621,11 +1768,660 @@ def cmd_stream(args):
     return {"stopped": True}
 
 
+
+
+# ── Streaming Immich videos for the preview (no download) ─────────────────────
+# ffmpeg reads them through a relay on 127.0.0.1 that adds the API key, so the key is
+# never on a command line (other users can read those in /proc). The relay only
+# answers paths carrying a random token and only these two Immich endpoints.
+RELAY = None  # (port, token)
+
+
+def start_relay():
+    global RELAY
+    if RELAY is not None:
+        return RELAY
+    import http.server
+    import secrets
+    import shutil
+    import threading
+
+    token = secrets.token_hex(16)
+
+    class Handler(http.server.BaseHTTPRequestHandler):
+        def log_message(self, *_args):
+            pass
+
+        def do_GET(self):
+            parts = self.path.strip("/").split("/")
+            if len(parts) != 3 or parts[0] != token or not all(c.isalnum() or c == "-" for c in parts[1]):
+                self.send_error(404)
+                return
+            path = f"/assets/{parts[1]}/video/playback" if parts[2] == "video" else f"/assets/{parts[1]}/original"
+            extra = {"Accept": "*/*"}
+            if self.headers.get("Range"):
+                extra["Range"] = self.headers["Range"]
+            try:
+                resp = request("GET", path, raw=True, extra_headers=extra)
+            except ImmichError:
+                self.send_error(502)
+                return
+            with resp:
+                self.send_response(resp.status)
+                for name in ("Content-Type", "Content-Length", "Content-Range", "Accept-Ranges"):
+                    if resp.headers.get(name):
+                        self.send_header(name, resp.headers[name])
+                self.end_headers()
+                try:
+                    shutil.copyfileobj(resp, self.wfile, 256 * 1024)
+                except (BrokenPipeError, ConnectionResetError, OSError):
+                    pass  # ffmpeg seeked / looped and dropped this connection
+
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    server.daemon_threads = True
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    RELAY = (server.server_address[1], token)
+    return RELAY
+
+
+def stream_source(src, hints=None):
+    """What the video stream plays: a local file, or "immich:<id>[:gif]" streamed from
+    the server. Returns (ffmpeg input, width, height, duration s, still image path).
+    hints (from the panel: vw, vh, duration, thumb) spare slow first requests: a
+    server can take seconds to answer the first request for a video."""
+    if not src.startswith("immich:"):
+        vw, vh = video_size(src) if live_kind(src) == "video" else image_size(src)
+        return src, vw, vh, media_duration(src), None
+    hints = hints or {}
+    _, asset_id, *rest = src.split(":")
+    kind = "gif" if rest and rest[0] == "gif" else "video"
+    vw, vh = int(hints.get("vw") or 0), int(hints.get("vh") or 0)
+    duration = float(hints.get("duration") or 0)
+    if vw <= 0 or vh <= 0:
+        info = request("GET", f"/assets/{asset_id}") or {}
+        vw, vh = dimensions(info)
+        duration = duration or duration_seconds(info.get("duration"))
+    port, token = start_relay()
+    sharp = os.path.join(CACHE_DIR, "stills", f"{asset_id}.jpg")
+    still = sharp
+    if not os.path.exists(sharp):
+        # The grid thumbnail now; the sharper preview image is fetched meanwhile and
+        # used for the crop stills once it is there.
+        def fetch():
+            try:
+                resp = request("GET", f"/assets/{asset_id}/thumbnail", params={"size": "preview"}, raw=True)
+                os.makedirs(os.path.dirname(sharp), exist_ok=True)
+                save_stream(resp, sharp)
+            except ImmichError:
+                pass
+
+        import threading
+
+        threading.Thread(target=fetch, daemon=True).start()
+        thumb = hints.get("thumb")
+        still = thumb if isinstance(thumb, str) and os.path.exists(thumb) else None
+    return f"http://127.0.0.1:{port}/{token}/{asset_id}/{kind}", vw, vh, duration, still
+
+
+VIDEO_STREAM_MAX_PIXELS = 1_200_000  # frames are scaled up by the UI; keeps the pipe light
+VIDEO_STREAM_FPS = 30
+
+
+def crop_window(vw, vh, ratio, zoom, px, py):
+    """Fill mode: the part of a vw x vh video a screen of shape `ratio` (w/h) shows at
+    `zoom` (1 = just covers it, up to 5), placed at px / py (0 = left / top edge, 1 =
+    right / bottom). Returns even (cw, ch, x, y) in video pixels."""
+    if vw <= 0 or vh <= 0 or ratio <= 0:
+        return None
+    cw, ch = (vh * ratio, vh) if vw / vh > ratio else (vw, vw / ratio)
+    z = max(1.0, min(5.0, float(zoom or 1)))
+    cw, ch = cw / z, ch / z
+    px = max(0.0, min(1.0, float(0.5 if px is None else px)))
+    py = max(0.0, min(1.0, float(0.5 if py is None else py)))
+
+    def even(v):
+        return max(2, int(v) // 2 * 2)
+
+    cw, ch = min(even(cw), even(vw)), min(even(ch), even(vh))
+    return cw, ch, int((vw - cw) * px) // 2 * 2, int((vh - ch) * py) // 2 * 2
+
+
+def video_filter(params, w, h):
+    """ffmpeg -vf chain: the video placed in a w x h frame the way the wallpaper would be.
+    fast_bilinear: a preview needs no better, and scaling 4K frames dominates the cost."""
+    fill = params.get("fill") or "stretch"
+    bg = params.get("bg") or "#000000"
+    sc = "scale=flags=fast_bilinear"
+    pad = f"pad={w}:{h}:(ow-iw)/2:(oh-ih)/2:color={bg}"
+    window = params.get("_window")
+    if fill == "crop" and window:
+        # Cut the visible part out of the full-size frames first, then scale only that;
+        # the crop moves / resizes live through ffmpeg commands (see cmd_video_stream).
+        cw, ch, x, y = window
+        chain = f"crop@pan=w={cw}:h={ch}:x={x}:y={y},{sc}:w={w}:h={h}"
+    elif fill == "crop":
+        chain = f"{sc}:w={w}:h={h}:force_original_aspect_ratio=increase,crop={w}:{h}"
+    elif fill == "fit":
+        chain = f"{sc}:w={w}:h={h}:force_original_aspect_ratio=decrease,{pad}"
+    elif fill == "center":
+        # Actual size: one video pixel per monitor pixel, i.e. `scale` preview pixels each.
+        f = max(0.01, float(params.get("scale") or 1))
+        chain = (f"{sc}:w='max(2,trunc(iw*{f:.5f}/2)*2)':h='max(2,trunc(ih*{f:.5f}/2)*2)',"
+                 f"crop='min(iw,{w})':'min(ih,{h})',{pad}")
+    else:  # stretch, or the photo view (frame already has the video's shape)
+        chain = f"{sc}:w={w}:h={h}"
+    return f"fps={VIDEO_STREAM_FPS},{chain},format=rgba"
+
+
+def cmd_video_stream(args):
+    """Plays a video / GIF into a Noctalia ui.pixelStream (same protocol as `stream`),
+    looping, without sound, decoded live by ffmpeg. Driven by the params file:
+    {src, width, height, fill, scale, bg} or {"quit": true}."""
+    import select
+    import socket
+    import struct
+    import time
+
+    def read_params():
+        try:
+            with open(args.params, encoding="utf-8") as fh:
+                return json.load(fh)
+        except (OSError, ValueError):
+            return None
+
+    sock_path = args.socket
+    try:
+        os.unlink(sock_path)
+    except FileNotFoundError:
+        pass
+    server = socket.socket(socket.AF_UNIX, socket.SOCK_SEQPACKET)
+    server.bind(sock_path)
+    server.listen(2)
+    server.setblocking(False)
+
+    buffers = [None, None]
+    sent_sizes = {}
+    conn = None
+    outstanding = False
+    locked = None
+    ready = None
+    conn_frames = 0
+    proc = None
+    proc_key = None
+    pan_state = None  # (video w, h, window) while the crop is driven by commands
+    still = None  # full-size still frame (PIL) shown while the crop is being moved
+    still_src = None
+    hold_until = 0.0  # ffmpeg frames are dropped until then (they lag the crop commands)
+    restart_at = None  # zoom changed: restart ffmpeg (new crop size) once the wheel settles
+    source = None  # (src, ffmpeg input, width, height, duration, still) for the current src
+    move_at = None  # position changed: send ffmpeg the new crop offset once the drag settles
+    proc_started = 0.0
+    proc_seek = 0.0
+    duration = 0.0  # seconds, to resume a restarted stream where it was
+    frame_w = frame_h = 0
+    pending = bytearray()
+    params = None
+    params_read = 0.0
+    started = last_connected = time.monotonic()
+
+    def stop_ffmpeg():
+        nonlocal proc
+        if proc is not None:
+            try:
+                proc.kill()
+                proc.wait(timeout=2)
+            except (OSError, subprocess.SubprocessError):
+                pass
+            proc = None
+
+    def window_for(p):
+        if pan_state is None or not p.get("ratio"):
+            return None
+        vw, vh, _ = pan_state
+        return crop_window(vw, vh, float(p["ratio"]), p.get("zoom"), p.get("px"), p.get("py"))
+
+    def show_still(window):
+        """The new crop at once, from the still frame: ffmpeg's own frames reflect a crop
+        change only after ~0.3 s (move) to ~1.5 s (resize)."""
+        nonlocal still, still_src, ready
+        if still_src != params["src"]:
+            still, still_src = None, params["src"]
+        if still and params["src"].startswith("immich:") and still.width < 600:
+            still = None  # the thumbnail stood in; the preview-size image may be there now
+        if still is None:
+            try:
+                from PIL import Image
+
+                still_path = source[5] if source is not None and source[0] == params["src"] and source[5] else None
+                if params["src"].startswith("immich:"):
+                    sharper = os.path.join(CACHE_DIR, "stills", params["src"].split(":")[1] + ".jpg")
+                    if os.path.exists(sharper):
+                        still_path = sharper
+                with Image.open(still_path or poster_for(params["src"])) as img:
+                    still = img.convert("RGB")
+            except Exception:  # no Pillow / no frame: the video catches up on its own
+                still = False
+        if not still:
+            return
+        if window is None:
+            frame = still  # the whole picture (photo view)
+        else:
+            cw, ch, x, y = window
+            sx, sy = still.width / pan_state[0], still.height / pan_state[1]
+            frame = still.crop((int(x * sx), int(y * sy), int((x + cw) * sx), int((y + ch) * sy)))
+        frame = frame.resize((frame_w, frame_h), 2).convert("RGBA")  # 2 = bilinear
+        target = ready if ready is not None else (1 if locked == 0 else 0)
+        b = buffers[target]
+        if b is None or (b.width, b.height) != (frame_w, frame_h):
+            if b is not None:
+                b.close()
+            buffers[target] = FrameBuffer(frame_w, frame_h)
+            sent_sizes.pop(target, None)
+        buffers[target].write(frame)
+        ready = target
+
+    def pan_to(p):
+        """Moves the running crop live (ffmpeg commands, the video keeps playing). A new
+        crop size (zoom) restarts ffmpeg once the wheel settles: resizing live lags too
+        unpredictably. Either way the still frame shows the new crop at once."""
+        nonlocal pan_state, hold_until, restart_at, move_at
+        window = window_for(p)
+        if window is None or proc is None or proc.stdin is None or window == pan_state[2]:
+            return
+        resized = pan_state[2] is None or window[:2] != pan_state[2][:2]
+        pan_state = (pan_state[0], pan_state[1], window)
+        hold_until = float("inf")  # stale frames: keep the still until the stream has caught up
+        if resized:
+            restart_at = time.monotonic() + 0.35
+        else:
+            # ffmpeg handles about one command per frame: commands sent on every drag step
+            # would pile up (and replay old positions), so only the settled one is sent.
+            move_at = time.monotonic() + 0.25
+        show_still(window)
+
+    def send_move():
+        """The settled crop offset to the running ffmpeg (x / y only; sizes restart it)."""
+        nonlocal hold_until
+        if proc is None or proc.stdin is None or pan_state is None or pan_state[2] is None:
+            return
+        _, _, x, y = pan_state[2]
+        try:
+            proc.stdin.write(f"ccrop@pan -1 x {x}\nccrop@pan -1 y {y}\n".encode())
+            proc.stdin.flush()
+        except OSError:
+            return
+        hold_until = time.monotonic() + 0.6
+
+    def start_ffmpeg(p, seek=0.0):
+        nonlocal proc, frame_w, frame_h, pending, pan_state, proc_started, proc_seek, duration, hold_until, move_at, source
+        stop_ffmpeg()
+        pan_state = None
+        hold_until = 0.0
+        move_at = None
+        if source is None or source[0] != p["src"]:
+            source = (p["src"],) + stream_source(p["src"], p)  # local file, or streamed from Immich
+            duration = source[4]
+        if p.get("fill") == "crop" and p.get("ratio"):
+            vw, vh = source[2], source[3]
+            if vw > 0 and vh > 0:
+                pan_state = (vw, vh, None)
+                window = window_for(p)
+                pan_state = (vw, vh, window)
+                p = dict(p, _window=window)
+        w = max(16, min(4096, int(p.get("width") or 800)))
+        h = max(16, min(4096, int(p.get("height") or 450)))
+        if w * h > VIDEO_STREAM_MAX_PIXELS:
+            k = (VIDEO_STREAM_MAX_PIXELS / (w * h)) ** 0.5
+            w, h = max(16, int(w * k)), max(16, int(h * k))
+            if p.get("fill") == "center":
+                p = dict(p, scale=float(p.get("scale") or 1) * k)
+        frame_w, frame_h, pending = w, h, bytearray()
+        live_pan = pan_state is not None
+        # With a movable crop, ffmpeg takes commands on stdin (so no -nostdin then).
+        if duration <= 0 and not p["src"].startswith("immich:"):
+            duration = media_duration(p["src"])
+        seek = seek % duration if duration > 0 else 0.0
+        proc_started, proc_seek = time.monotonic(), seek
+        cmd = ["ffmpeg"] + ([] if live_pan else ["-nostdin"]) + [
+            "-v", "error", "-hwaccel", "auto", "-stream_loop", "-1", "-re"] + (
+            ["-ss", f"{seek:.3f}"] if seek > 0.05 else []) + ["-i", source[1],
+            "-an", "-vf", video_filter(p, w, h), "-f", "rawvideo", "-"]
+        proc = subprocess.Popen(cmd, stdin=subprocess.PIPE if live_pan else subprocess.DEVNULL,
+                                stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+        if source[5] and p.get("fill") in ("crop", "stretch"):
+            # Streamed from Immich: the server can take seconds to start sending (first
+            # request for a video), so the still frame stands in until frames arrive.
+            show_still(pan_state[2] if pan_state is not None else None)
+        os.set_blocking(proc.stdout.fileno(), False)
+
+    def send_frame(i):
+        nonlocal locked, ready, outstanding, conn_frames
+        b = buffers[i]
+        if sent_sizes.get(i) != (b.width, b.height):
+            conn.sendmsg([struct.pack("<4I", 1, i, b.width, b.height)],
+                         [(socket.SOL_SOCKET, socket.SCM_RIGHTS, struct.pack("i", b.fd))])
+            sent_sizes[i] = (b.width, b.height)
+        conn.send(struct.pack("<2I", 2, i))
+        locked, ready, outstanding = i, None, False
+        conn_frames += 1
+
+    try:
+        while True:
+            now = time.monotonic()
+            if now - started > STREAM_MAX_S:
+                break
+            if conn is None and now - last_connected > STREAM_IDLE_EXIT_S:
+                break
+            if now - params_read > 0.04:  # follow the editor (fill, size, crop) closely
+                params_read = now
+                params = read_params()
+                if params is None or params.get("quit"):
+                    break
+                key = json.dumps({k: params.get(k) for k in ("src", "width", "height", "fill", "scale", "bg", "ratio")}, sort_keys=True)
+                if key != proc_key and params.get("src"):
+                    proc_key = key
+                    start_ffmpeg(params)
+                elif restart_at is not None and now >= restart_at:
+                    restart_at = move_at = None  # zoom settled: same position in the video, new crop size
+                    start_ffmpeg(params, proc_seek + (now - proc_started))
+                elif move_at is not None and now >= move_at and window_for(params) == pan_state[2]:
+                    move_at = None
+                    send_move()
+                elif pan_state is not None:
+                    pan_to(params)  # zoom / position changed: move the crop live
+                # A frame made here (still / new crop) goes out if Noctalia is waiting.
+                if conn is not None and outstanding and ready is not None:
+                    try:
+                        send_frame(ready)
+                    except OSError:
+                        conn.close()
+                        conn = None
+            if proc is not None and proc.poll() is not None:
+                proc_key = None  # ended (bad file?): try again on the next params read
+                proc = None
+
+            watch = [server] + ([conn] if conn is not None else []) + ([proc.stdout] if proc is not None else [])
+            readable, _, _ = select.select(watch, [], [], 0.05)
+            for r in readable:
+                if proc is not None and r is proc.stdout:
+                    try:
+                        chunk = os.read(proc.stdout.fileno(), 1 << 20)
+                    except BlockingIOError:
+                        chunk = None
+                    if chunk:
+                        pending += chunk
+                        size = frame_w * frame_h * 4
+                        while len(pending) >= size:
+                            frame = bytes(pending[:size])
+                            del pending[:size]
+                            if time.monotonic() < hold_until:
+                                continue  # still showing the moved crop; this frame is stale
+                            target = ready if ready is not None else (1 if locked == 0 else 0)
+                            b = buffers[target]
+                            if b is None or (b.width, b.height) != (frame_w, frame_h):
+                                if b is not None:
+                                    b.close()
+                                buffers[target] = FrameBuffer(frame_w, frame_h)
+                                sent_sizes.pop(target, None)
+                            buffers[target].write_raw(frame)
+                            ready = target
+                        if conn is not None and outstanding and ready is not None:
+                            try:
+                                send_frame(ready)
+                            except OSError:
+                                conn.close()
+                                conn = None
+                    continue
+                if r is server:
+                    try:
+                        new_conn, _ = server.accept()
+                    except OSError:
+                        continue
+                    if conn is not None:
+                        conn.close()
+                    conn = new_conn
+                    conn.setblocking(True)
+                    last_connected = time.monotonic()
+                    outstanding, locked, conn_frames = False, None, 0
+                    sent_sizes.clear()
+                    continue
+                try:
+                    msg = conn.recv(64)
+                except OSError:
+                    msg = b""
+                if len(msg) < 8:
+                    conn.close()
+                    conn = None
+                    last_connected = time.monotonic()
+                    continue
+                kind, value = struct.unpack("<2I", msg[:8])
+                if kind == 1 and value != 1:
+                    conn.close()
+                    conn = None
+                    continue
+                if kind == 2:  # REQUEST: the next frame, as soon as one is decoded
+                    locked = None
+                    outstanding = True
+                    if ready is not None:
+                        try:
+                            send_frame(ready)
+                        except OSError:
+                            conn.close()
+                            conn = None
+            if conn is not None:
+                last_connected = time.monotonic()
+    finally:
+        stop_ffmpeg()
+        if conn is not None:
+            conn.close()
+        server.close()
+        for b in buffers:
+            if b is not None:
+                b.close()
+        try:
+            os.unlink(sock_path)
+        except OSError:
+            pass
+    return {"stopped": True}
+
+
 def cmd_favorite(args):
     value = args.value == "true"
     # PUT /assets/{id} needs the asset.update permission on the API key.
     res = request("PUT", f"/assets/{args.id}", {"isFavorite": value}) or {}
     return {"id": args.id, "favorite": bool(res.get("isFavorite", value))}
+
+
+
+# ── Live wallpapers (mpvpaper) ─────────────────────────────────────────────────
+# Every mpvpaper this plugin starts carries this mpv title, so only those are ever
+# stopped; an mpvpaper the user runs themselves is left alone.
+LIVE_TAG = "immich-wallpapers-live"
+FILL_OPTIONS = {
+    "crop": ["panscan=1.0"],  # fill the screen, cut the overflow (Noctalia's "crop")
+    "fit": ["panscan=0.0"],  # whole video, bars where the ratio differs
+    "stretch": ["keepaspect=no"],
+    "center": ["video-unscaled=yes"],  # native size, centred
+}
+
+
+def live_processes():
+    """[{pid, output, path}] for the mpvpaper processes this plugin started."""
+    out = []
+    for entry in os.listdir("/proc"):
+        if not entry.isdigit():
+            continue
+        try:
+            with open(f"/proc/{entry}/cmdline", "rb") as fh:
+                argv = [a.decode("utf-8", "replace") for a in fh.read().split(b"\0") if a]
+        except OSError:
+            continue
+        if len(argv) < 3 or os.path.basename(argv[0]) != "mpvpaper":
+            continue
+        if not any(f"title={LIVE_TAG}" in a for a in argv):
+            continue
+        out.append({"pid": int(entry), "output": argv[-2], "path": argv[-1], "argv": argv[1:]})
+    return out
+
+
+def stop_processes(procs):
+    import signal
+    import time
+
+    for p in procs:
+        try:
+            os.kill(p["pid"], signal.SIGTERM)
+        except OSError:
+            pass
+    deadline = time.time() + 2
+    for p in procs:
+        while time.time() < deadline and os.path.exists(f"/proc/{p['pid']}"):
+            time.sleep(0.05)
+        if os.path.exists(f"/proc/{p['pid']}"):
+            try:
+                os.kill(p["pid"], signal.SIGKILL)
+            except OSError:
+                pass
+    return len(procs)
+
+
+def crop_options(path, zoom, px, py, screen_w, screen_h):
+    """mpv options placing a Fill-mode video like the preview's crop: video-zoom is a
+    power of two; video-pan-* moves the picture in fractions of its scaled size."""
+    import math
+
+    zoom = max(1.0, min(5.0, float(zoom or 1)))
+    px = max(0.0, min(1.0, float(0.5 if px is None else px)))
+    py = max(0.0, min(1.0, float(0.5 if py is None else py)))
+    if zoom <= 1.0001 and abs(px - 0.5) < 1e-4 and abs(py - 0.5) < 1e-4:
+        return []
+    vw, vh = video_size(path) if live_kind(path) == "video" else image_size(path)
+    if vw <= 0 or vh <= 0 or screen_w <= 0 or screen_h <= 0:
+        return []
+    cover = max(screen_w / vw, screen_h / vh)
+    sw, sh = vw * cover * zoom, vh * cover * zoom  # scaled picture, in screen pixels
+    pan_x = (0.5 - px) * (1 - screen_w / sw)
+    pan_y = (0.5 - py) * (1 - screen_h / sh)
+    return [f"video-zoom={math.log2(zoom):.5f}", f"video-pan-x={pan_x:.5f}", f"video-pan-y={pan_y:.5f}"]
+
+
+def cmd_live_start(args):
+    """Play a video / GIF as the wallpaper of one output (replaces what this plugin
+    was playing there). Returns at once; mpvpaper keeps running on its own."""
+    import shutil
+    import time
+
+    if not shutil.which("mpvpaper"):
+        raise ImmichError("mpvpaper is not installed (needed for video and GIF wallpapers)")
+    path = os.path.abspath(os.path.expanduser(args.path))
+    if not os.path.isfile(path):
+        raise ImmichError(f"File not found: {path}")
+    volume = args.volume if args.volume >= 0 else (100 if args.audio else 0)
+    volume = max(0, min(100, volume))
+    opts = ["loop", f"title={LIVE_TAG}", "hwdec=auto"]
+    opts += FILL_OPTIONS.get(args.fill, FILL_OPTIONS["crop"])
+    if args.fill == "crop":
+        opts += crop_options(path, args.zoom, args.px, args.py, args.screen_w, args.screen_h)
+    opts.append(f"volume={volume}" if volume > 0 else "no-audio")
+    cmd = ["mpvpaper"]
+    if args.pause_hidden:
+        cmd.append("-p")
+    cmd += ["-o", " ".join(opts), args.monitor, path]
+
+    # Same file with the same options already playing there: leave it alone.
+    current = [p for p in live_processes() if p["output"] == args.monitor]
+    if len(current) == 1 and current[0]["argv"] == cmd[1:]:
+        return {"pid": current[0]["pid"], "already": True}
+    stop_processes(current)
+
+    log_dir = os.path.join(CACHE_DIR, "live")
+    os.makedirs(log_dir, exist_ok=True)
+    log_path = os.path.join(log_dir, f"{args.monitor}.log")
+    with open(log_path, "w", encoding="utf-8") as log:
+        # Own session, no inherited pipes: the helper (and Noctalia waiting on its
+        # output) must not be tied to the player's lifetime.
+        proc = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT,
+                                start_new_session=True, close_fds=True)
+    time.sleep(0.8)
+    if proc.poll() is not None:
+        try:
+            with open(log_path, encoding="utf-8", errors="replace") as fh:
+                tail = fh.read().strip().splitlines()[-3:]
+        except OSError:
+            tail = []
+        import re
+
+        tail = [re.sub(r"^\[-\]\s*", "", re.sub(r"\x1b\[[0-9;]*m", "", t)).strip() for t in tail]
+        raise ImmichError("mpvpaper stopped: " + (" / ".join(t for t in tail if t) or f"exit code {proc.returncode}"))
+    return {"pid": proc.pid}
+
+
+def cmd_live_stop(args):
+    procs = live_processes()
+    if not args.all:
+        procs = [p for p in procs if p["output"] == args.monitor]
+    return {"stopped": stop_processes(procs)}
+
+
+def cmd_live_status(_args):
+    return {"outputs": {p["output"]: {"pid": p["pid"], "path": p["path"]} for p in live_processes()},
+            "mpvpaper": __import__("shutil").which("mpvpaper") is not None}
+
+
+def cmd_live_poster(args):
+    """A still frame of a video / GIF at full size, for Noctalia's own wallpaper on
+    that output (theme colours, and what shows if the player is not running)."""
+    poster = poster_for(args.src)
+    return {"path": poster, "thumb": poster_thumb(poster)}
+
+
+def poster_thumb(poster):
+    """A small copy of a poster for the panel ("Now showing"): showing the full-size
+    poster there filled Noctalia's texture cache and pushed the grid thumbnails out."""
+    thumb = poster[: -len(".jpg")] + ".thumb.jpg"
+    if os.path.exists(thumb):
+        return thumb
+    try:
+        from PIL import Image
+
+        with Image.open(poster) as img:
+            img.thumbnail((LOCAL_THUMB_W, LOCAL_THUMB_W))
+            tmp = f"{thumb}.{os.getpid()}.part"
+            img.convert("RGB").save(tmp, "JPEG", quality=85)
+        os.replace(tmp, thumb)
+        return thumb
+    except (ImportError, OSError, ValueError):
+        return ""
+
+
+def poster_for(src):
+    import hashlib
+
+    src = os.path.abspath(os.path.expanduser(src))
+    try:
+        st = os.stat(src)
+    except OSError:
+        raise ImmichError(f"File not found: {src}") from None
+    key = hashlib.sha1(f"{src}|{int(st.st_mtime)}|{st.st_size}".encode()).hexdigest()[:20]
+    dest = os.path.join(CACHE_DIR, "live", "posters", f"{key}.jpg")
+    if os.path.exists(dest):
+        return dest
+    if live_kind(src) == "gif":
+        try:
+            from PIL import Image
+
+            os.makedirs(os.path.dirname(dest), exist_ok=True)
+            with Image.open(src) as img:
+                img.seek(0)
+                tmp = f"{dest}.{os.getpid()}.part"
+                img.convert("RGB").save(tmp, "JPEG", quality=92)
+            os.replace(tmp, dest)
+            return dest
+        except (ImportError, OSError, ValueError):
+            pass  # ffmpeg below reads GIFs too
+    if not video_frame(src, dest):
+        raise ImmichError("Could not read a frame from the video (is ffmpeg installed?)")
+    return dest
 
 
 def main():
@@ -1653,6 +2449,7 @@ def main():
     s.add_argument("--min-res-w", type=int, default=0)
     s.add_argument("--min-res-h", type=int, default=0)
     s.add_argument("--exclude-albums", default="", help="comma-separated album ids to hide")
+    s.add_argument("--media", choices=["all", "images", "photos", "videos"], default="images")
 
     d = sub.add_parser("download")
     d.add_argument("--id", required=True)
@@ -1675,6 +2472,9 @@ def main():
     up.add_argument("--stem", required=True)
     up.add_argument("--model", default="upscayl-standard-4x")
     up.add_argument("--scale", default="2")
+    vs = sub.add_parser("video-stream")
+    vs.add_argument("--socket", required=True)
+    vs.add_argument("--params", required=True)
     st = sub.add_parser("stream")
     st.add_argument("--socket", required=True)
     st.add_argument("--params", required=True)
@@ -1710,6 +2510,25 @@ def main():
     i = sub.add_parser("info")
     i.add_argument("--id", required=True)
 
+    ls_ = sub.add_parser("live-start")
+    ls_.add_argument("--monitor", required=True, help="output connector, e.g. DP-3")
+    ls_.add_argument("--path", required=True)
+    ls_.add_argument("--fill", default="crop")
+    ls_.add_argument("--audio", action="store_true")
+    ls_.add_argument("--volume", type=int, default=-1, help="0-100 (0 = no audio); -1 = --audio decides")
+    ls_.add_argument("--zoom", type=float, default=1.0, help="Fill mode crop: 1-5")
+    ls_.add_argument("--px", type=float, default=0.5)
+    ls_.add_argument("--py", type=float, default=0.5)
+    ls_.add_argument("--screen-w", type=int, default=0, help="output size in pixels (for the crop)")
+    ls_.add_argument("--screen-h", type=int, default=0)
+    ls_.add_argument("--pause-hidden", action="store_true")
+    lx = sub.add_parser("live-stop")
+    lx.add_argument("--monitor", default="")
+    lx.add_argument("--all", action="store_true")
+    sub.add_parser("live-status")
+    lp = sub.add_parser("live-poster")
+    lp.add_argument("--src", required=True)
+
     f = sub.add_parser("favorite")
     f.add_argument("--id", required=True)
     f.add_argument("--value", choices=["true", "false"], required=True)
@@ -1730,11 +2549,16 @@ def main():
         "import": cmd_import,
         "trash": cmd_trash,
         "stream": cmd_stream,
+        "video-stream": cmd_video_stream,
         "upscayl-info": cmd_upscayl_info,
         "migrate": cmd_migrate,
         "spinner": cmd_spinner,
         "upscale": cmd_upscale,
         "delete": cmd_delete,
+        "live-start": cmd_live_start,
+        "live-stop": cmd_live_stop,
+        "live-status": cmd_live_status,
+        "live-poster": cmd_live_poster,
     }
     def emit(obj):
         text = json.dumps(obj)
