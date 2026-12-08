@@ -1,5 +1,16 @@
 # Changelog
 
+## 1.28.0
+
+### Changed
+- The download folder is split: photos go to `Photos/`, videos and animated GIFs to `Videos/`, each with
+  hidden `.crops/` and `.upscaled/` folders (crops and upscales of Immich photos used to sit next to the
+  originals). Existing downloads are sorted into the new layout when the plugin starts, and monitors or video
+  wallpapers using a moved file are pointed at its new place (also after an interrupted run).
+- Clicking a photo you cropped before sets the crop (per monitor; monitors without one get the original),
+  in My wallpapers and on its library tile once downloaded. Editing still starts from the original, now with
+  the previous crop already set (read back from the crop file).
+
 ## 1.27.2
 
 ### Fixed

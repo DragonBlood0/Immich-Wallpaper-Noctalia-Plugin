@@ -47,6 +47,16 @@ end
 
 -- Where downloads went by default before 1.21 (an "Immich" folder inside the
 -- Noctalia wallpaper folder); the service moves them to the new default once.
+-- The download folder is split: Photos/ and Videos/ (videos and animated GIFs), each
+-- with hidden .crops/ and .upscaled/ folders.
+function M.photosDir()
+  return M.downloadDir() .. "/Photos"
+end
+
+function M.videosDir()
+  return M.downloadDir() .. "/Videos"
+end
+
 function M.legacyDownloadDir()
   local wallpaperDir = noctalia.wallpaperDirectory()
   if type(wallpaperDir) == "string" and wallpaperDir ~= "" then
@@ -490,7 +500,7 @@ function M.downloadAsset(assetId, onDone)
   if type(quality) ~= "string" or quality == "" then
     quality = "original"
   end
-  M.runHelper({ "download", "--id", assetId, "--dest-dir", M.downloadDir(), "--quality", quality }, onDone)
+  M.runHelper({ "download", "--id", assetId, "--dest-dir", M.downloadDir(), "--split", "--quality", quality }, onDone)
 end
 
 -- Downloads (or reuses) the asset and sets it as wallpaper. onDone(ok, err, path).

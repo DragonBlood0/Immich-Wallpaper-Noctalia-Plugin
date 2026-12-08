@@ -676,15 +676,42 @@ def prune_dir(folder, keep, keep_path=None):
                 pass
 
 
+# Download folder layout: <root>/Photos and <root>/Videos (videos and animated GIFs),
+# each with hidden .crops/ and .upscaled/ folders. Files from before the split may
+# still sit in <root> itself (and are moved by `migrate --layout`).
+PHOTOS_SUB, VIDEOS_SUB, CROPS_DIR = "Photos", "Videos", ".crops"
+
+
+def media_subdir(root, name):
+    return os.path.join(root, VIDEOS_SUB if live_kind(name) else PHOTOS_SUB)
+
+
+def download_folders(root):
+    """Every folder a download of ours may be in."""
+    photos, videos = os.path.join(root, PHOTOS_SUB), os.path.join(root, VIDEOS_SUB)
+    return [photos, videos, os.path.join(photos, CROPS_DIR), os.path.join(videos, CROPS_DIR), root]
+
+
+def ensure_layout(root):
+    for sub in (PHOTOS_SUB, VIDEOS_SUB):
+        for hidden in ("", CROPS_DIR, UPSCALED_DIR):
+            os.makedirs(os.path.join(root, sub, hidden), exist_ok=True)
+
+
 def cmd_download(args):
     asset_id = args.id
     dest_dir = os.path.expanduser(args.dest_dir)
     os.makedirs(dest_dir, exist_ok=True)
+    if args.split:
+        ensure_layout(dest_dir)
 
     # Reuse a previous download of this asset if one exists (in the destination or
     # any --reuse-dir, e.g. the wallpaper folder when fetching a full-size preview).
     prefix = f"immich_{asset_id}"
-    for folder in [dest_dir] + [os.path.expanduser(d) for d in (args.reuse_dir or [])]:
+    folders = download_folders(dest_dir) if args.split else [dest_dir]
+    for d in args.reuse_dir or []:
+        folders += download_folders(os.path.expanduser(d))
+    for folder in folders:
         try:
             names = os.listdir(folder)
         except OSError:
@@ -736,9 +763,9 @@ def cmd_download(args):
             resp.close()
             last_error = ImmichError(f"Unsupported media type {ctype or 'unknown'}")
             continue
-        dest = os.path.join(dest_dir, prefix + ext)
+        dest = os.path.join(media_subdir(dest_dir, prefix + ext) if args.split else dest_dir, prefix + ext)
         save_stream(resp, dest)
-        if args.keep > 0:
+        if args.keep > 0 and not args.split:
             prune_dir(dest_dir, args.keep, keep_path=dest)
         return {"path": dest, "cached": False, "source": kind}
 
@@ -927,6 +954,24 @@ def cmd_crop(args):
 # ── Downloaded wallpapers ─────────────────────────────────────────────────────
 LOCAL_THUMB_W = 480
 LOCAL_RE = None
+
+
+def parse_crop_name(name):
+    """A crop made in the editor: <stem>_crop-<monitor>-<zoom>-<px>-<py>.jpg (each
+    ×1000). Returns {stem, monitor, zoom, px, py} or None."""
+    import re
+
+    m = re.match(r"^(.+)_crop-(.+)-(\d+)-(\d+)-(\d+)\.\w+$", name)
+    if not m:
+        return None
+    return {"stem": m.group(1), "monitor": m.group(2), "zoom": int(m.group(3)) / 1000,
+            "px": int(m.group(4)) / 1000, "py": int(m.group(5)) / 1000}
+
+
+def crop_entry(path):
+    c = parse_crop_name(os.path.basename(path)) or {}
+    return {"path": path, "monitor": c.get("monitor", ""), "zoom": c.get("zoom", 1),
+            "px": c.get("px", 0.5), "py": c.get("py", 0.5)}
 
 
 def parse_local_name(name):
@@ -1121,18 +1166,22 @@ def cmd_local(args):
     their own), so the grid has no duplicates and always points at the original.
     """
     folder = os.path.expanduser(args.dir)
-    try:
-        names = os.listdir(folder)
-    except FileNotFoundError:
+    if not os.path.isdir(folder):
         return {"items": [], "dir": folder, "bytes": 0}
-    except OSError as e:
-        raise ImmichError(f"Cannot read {folder}: {e.strerror}") from None
+    entries = []
+    for sub in download_folders(folder):
+        try:
+            entries += [(sub, n) for n in os.listdir(sub)]
+        except FileNotFoundError:
+            continue
+        except OSError as e:
+            raise ImmichError(f"Cannot read {sub}: {e.strerror}") from None
     groups = {}
-    for name in names:
+    for sub, name in entries:
         parsed = parse_local_name(name)
         if parsed is None:
             continue
-        path = os.path.join(folder, name)
+        path = os.path.join(sub, name)
         try:
             st = os.stat(path)
         except OSError:
@@ -1160,7 +1209,7 @@ def cmd_local(args):
             "id": asset_id,
             "path": orig[0] if orig else "",  # "" = original not on disk (re-downloaded on use)
             "file": os.path.basename(orig[0]) if orig else "",
-            "crops": [{"path": p, "monitor": m} for p, m, _ in g["crops"]],
+            "crops": [crop_entry(p) for p, _, _ in g["crops"]],
             "width": w,
             "height": h,
             "bytes": g["bytes"],
@@ -1182,11 +1231,17 @@ def cmd_delete(args):
     files directly in --dir)."""
     folder = os.path.realpath(os.path.expanduser(args.dir))
     deleted = []
-    for name in os.listdir(folder):
+    entries = []
+    for sub in download_folders(folder):
+        try:
+            entries += [(sub, n) for n in os.listdir(sub)]
+        except OSError:
+            continue
+    for sub, name in entries:
         parsed = parse_local_name(name)
         if parsed is None or parsed[0] != args.id:
             continue
-        path = os.path.join(folder, name)
+        path = os.path.join(sub, name)
         try:
             os.remove(path)
             deleted.append(path)
@@ -1194,7 +1249,10 @@ def cmd_delete(args):
             pass
         except OSError as e:
             raise ImmichError(f"Cannot delete {name}: {e.strerror}") from None
-    for path in upscaled_copies(folder, f"immich_{args.id}"):
+    ups = []
+    for base in (os.path.join(folder, PHOTOS_SUB), os.path.join(folder, VIDEOS_SUB), folder):
+        ups += upscaled_copies(base, f"immich_{args.id}")
+    for path in ups:
         try:
             os.remove(path)
             deleted.append(path)
@@ -1250,12 +1308,55 @@ def cmd_spinner(args):
     return {"frames": frames}
 
 
+def migrate_layout(root):
+    """Sort a flat download folder into Photos/ and Videos/: originals into their
+    folder, crops into Photos/.crops, .upscaled copies into Photos/.upscaled. Only
+    immich_* files; never overwrites; safe to run again (nothing left to move)."""
+    moved, skipped = {}, []
+    if not os.path.isdir(root):
+        return {"moved": moved, "skipped": skipped}
+    ensure_layout(root)
+
+    def move(old, new):
+        if os.path.exists(new):
+            skipped.append(old)
+            return
+        try:
+            os.replace(old, new)  # same folder tree: a rename, keeps timestamps
+            moved[old] = new
+        except OSError:
+            skipped.append(old)
+
+    for name in sorted(os.listdir(root)):
+        old = os.path.join(root, name)
+        parsed = parse_local_name(name)
+        if not os.path.isfile(old) or parsed is None:
+            continue
+        if parsed[1]:  # a crop
+            move(old, os.path.join(root, PHOTOS_SUB, CROPS_DIR, name))
+        else:
+            move(old, os.path.join(media_subdir(root, name), name))
+    up_old = os.path.join(root, UPSCALED_DIR)
+    if os.path.isdir(up_old):
+        for name in sorted(os.listdir(up_old)):
+            old = os.path.join(up_old, name)
+            if os.path.isfile(old) and name.startswith("immich_"):
+                move(old, os.path.join(root, PHOTOS_SUB, UPSCALED_DIR, name))
+        try:
+            os.rmdir(up_old)  # only if nothing else is left in it
+        except OSError:
+            pass
+    return {"moved": moved, "skipped": skipped}
+
+
 def cmd_migrate(args):
     """Move the plugin's downloads (immich_* originals and crops, and .upscaled/
     copies) from an old download folder to a new one. Never overwrites; leaves
     anything that isn't ours. Returns {moved: {old: new}, skipped: [...]}."""
     import shutil
 
+    if args.layout:
+        return migrate_layout(os.path.realpath(os.path.expanduser(args.src)))
     src = os.path.realpath(os.path.expanduser(args.src))
     dst = os.path.realpath(os.path.expanduser(args.dst))
     moved, skipped = {}, []
@@ -1350,6 +1451,14 @@ def cmd_mine(args):
         except OSError:
             pass
     entries.sort(key=lambda e: e[1].st_mtime, reverse=True)
+    crops_by_stem = {}
+    try:
+        for name in os.listdir(os.path.join(folder, CROPS_DIR)):
+            c = parse_crop_name(name)
+            if c is not None:
+                crops_by_stem.setdefault(c["stem"], []).append(crop_entry(os.path.join(folder, CROPS_DIR, name)))
+    except OSError:
+        pass
 
     def build(entry):
         path, st = entry
@@ -1365,6 +1474,7 @@ def cmd_mine(args):
             "mtime": int(st.st_mtime),
             "thumb": thumb or ("" if live_kind(path) == "video" else path),
             "kind": live_kind(path),
+            "crops": crops_by_stem.get(os.path.splitext(os.path.basename(path))[0], []),
             **cached_color(thumb),
         }
 
@@ -2457,6 +2567,7 @@ def main():
     d.add_argument("--quality", choices=["original", "fullsize", "preview"], default="original")
     d.add_argument("--reuse-dir", action="append", help="also reuse an existing file from this folder")
     d.add_argument("--keep", type=int, default=0, help="prune dest-dir to this many files (0 = never)")
+    d.add_argument("--split", action="store_true", help="dest-dir is the download folder: save into Photos/ or Videos/")
 
     sub.add_parser("modes")
     sp = sub.add_parser("spinner")
@@ -2464,7 +2575,8 @@ def main():
     sp.add_argument("--size", type=int, default=80)
     mg = sub.add_parser("migrate")
     mg.add_argument("--src", required=True)
-    mg.add_argument("--dst", required=True)
+    mg.add_argument("--dst", default="")
+    mg.add_argument("--layout", action="store_true", help="sort --src into Photos/ and Videos/")
     sub.add_parser("upscayl-info")
     up = sub.add_parser("upscale")
     up.add_argument("--src", required=True)

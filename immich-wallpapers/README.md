@@ -222,11 +222,15 @@ The photo on the selected monitor is outlined and labelled *Current wallpaper*.
   The preview button always opens the whole photo; double-click opens the crop editor.
 - **Click a photo** (either tab) to set it as wallpaper; **double-click** it to open the full-size preview in the
   crop editor instead (nothing is applied until you press **Set as wallpaper** there).
+  A photo you cropped before is set **as cropped**: on each monitor the crop made for it (other monitors get the
+  original), also from its Immich library tile once downloaded. Videos likewise keep their saved fill, crop and
+  volume. Editing (the edit button or double-click) always starts from the **original**, with the previous crop
+  already set, so you can adjust it instead of starting over.
 - **Preview → Edit image**: zoom (100%, where the photo exactly fills the monitor, up to 500%) and pan the photo inside the monitor's aspect
   ratio: **drag the photo with the mouse** to move it and **scroll the wheel** to zoom in and out around the pointer,
   or use the sliders under the monitor; the monitor shows the exact result live as you go. **Set as wallpaper** then
-  crops the downloaded original to the monitor's exact resolution (`immich_<id>_crop-<monitor>-….jpg` in the
-  download folder) and uses that file. **Apply to** at the top picks the monitor (or all monitors). Crops are per
+  crops the downloaded original to the monitor's exact resolution (`immich_<id>_crop-<monitor>-….jpg` in
+  `Photos/.crops` of the download folder) and uses that file. **Apply to** at the top picks the monitor (or all monitors). Crops are per
   monitor: with all monitors, use the **Crop for** buttons to crop each one (monitors you don't crop get the normal photo).
   Needs Pillow (`python-pillow` on Arch, or `pip install pillow`).
 - **Upscale (Upscayl)**: the editor's second row upscales the photo with the [Upscayl](https://upscayl.org) app's
@@ -331,7 +335,7 @@ Right-clicking the bar widget sets a random photo on every monitor.
 | Server URL | Immich address, e.g. `https://photos.example.com` |
 | API Key | Immich API key. Marked as a credential: `noctalia config export --credentials omit` leaves it out and `--credentials blank` empties it, so you can share your config without it |
 | Allow Self-Signed Certificates | Skip TLS verification |
-| Download Directory | Where chosen photos are saved; empty = `~/Pictures/Immich-Wallpapers` (downloads from the old default, `<wallpaper folder>/Immich`, are moved there once on update) |
+| Download Directory | Where chosen photos and videos are saved, in `Photos/` and `Videos/` (each with hidden `.crops/` and `.upscaled/`); empty = `~/Pictures/Immich-Wallpapers` (downloads from the old default, `<wallpaper folder>/Immich`, are moved there once on update) |
 | Image Quality | Original file, converted full-size JPEG, or preview (~1440 px) |
 | Landscape Photos Only | Hide portrait photos |
 | Minimum Width | Hide photos narrower than this (pixels, 0 = off) |
@@ -360,7 +364,20 @@ noctalia msg plugin ryuo/immich-wallpapers:service all stop-live           # sto
   caches it in `~/.cache/noctalia/immich-wallpapers/albums`; it is fetched again only when the album changes.
 - Panel choices (mode, query, album, monitor, Favorites, filters, sort, hidden albums) are kept in `ui-state.json` in the
   plugin's data directory.
-- Files: chosen photos are saved as `immich_<asset-id>.<ext>` in the download directory and reused afterwards.
+- Files: chosen photos and videos are saved as `immich_<asset-id>.<ext>` and reused afterwards, sorted like this:
+
+  ```
+  ~/Pictures/Immich-Wallpapers/
+  ├── Photos/        photos
+  │   ├── .crops/      crops made in the editor
+  │   └── .upscaled/   Upscayl copies
+  └── Videos/        videos and animated GIFs
+      ├── .crops/
+      └── .upscaled/
+  ```
+
+  Downloads from before 1.28 (all in one folder) are sorted into this layout automatically when the plugin starts;
+  a wallpaper or video wallpaper that used one of them is pointed at its new place.
   Thumbnails are cached in `~/.cache/noctalia/immich-wallpapers/thumbs`; full-size previews in `…/full` (the 30 most
   recently viewed are kept; photos already in your download folder are reused, not downloaded again).
 - Video wallpapers: the plugin only ever stops mpvpaper processes it started itself (they carry the mpv title

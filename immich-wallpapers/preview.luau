@@ -268,7 +268,7 @@ local function cropTarget(connector)
   if type(data.cropDir) == "string" and data.cropDir ~= "" then
     return data.cropDir, `{data.cropStem}_crop-{connector}-`
   end
-  return common.downloadDir(), `immich_{data.id}_crop-{connector}-`
+  return common.photosDir() .. "/.crops", `immich_{data.id}_crop-{connector}-`
 end
 
 -- Applies the photo; monitors with a crop edit get their own cropped file.
@@ -566,6 +566,31 @@ end
 -- Smallest zoom: 100% = the photo exactly fills the monitor's aspect ratio. Zooming
 -- out further would leave empty bars, so it isn't allowed.
 local ZOOM_MIN = 1
+
+-- The editor opens with the crops made before (the file names keep zoom / position):
+-- still edited from the original, and the existing crop file is shown until changed.
+local function restoreCrops()
+  if data == nil or data.kind ~= nil or type(data.crops) ~= "table" then
+    return
+  end
+  local known = {}
+  for _, mon in ipairs(monitors()) do
+    known[mon.name] = true
+  end
+  for _, crop in ipairs(data.crops) do
+    if known[crop.monitor] and edits[crop.monitor] == nil then
+      edits[crop.monitor] = {
+        zoom = math.clamp(tonumber(crop.zoom) or 1, 1, 5),
+        px = math.clamp(tonumber(crop.px) or 0.5, 0, 1),
+        py = math.clamp(tonumber(crop.py) or 0.5, 0, 1),
+      }
+      if type(crop.path) == "string" and crop.path ~= "" then
+        editImages[crop.monitor] = crop.path
+      end
+    end
+  end
+end
+restoreCrops()
 
 local function editFor(mon)
   return edits[mon.name] or { zoom = 1, px = 0.5, py = 0.5 }
@@ -930,7 +955,7 @@ local function startUpscale(mon)
     dir = string.match(data.cropDir, "^(.*)/[^/]+$") or data.cropDir
     stem = data.cropStem
   else
-    dir, stem = common.downloadDir(), `immich_{data.id}`
+    dir, stem = common.photosDir(), `immich_{data.id}` -- upscales go to Photos/.upscaled
   end
   local scale = upscaleScale or neededScale(mon)
   local model = upscaleModel

@@ -123,6 +123,7 @@ local wallResIndex = 1
 local wallAspectIndex = 1
 local localItems = {}
 local downloadedIds = {} -- Immich id -> path of its original in the download folder
+local localById = {} -- Immich id -> its Downloaded entry (crops included)
 local downloading = {} -- ids being downloaded with the Download button
 local localBytes = 0
 local localLoading = false
@@ -511,7 +512,52 @@ local function refreshCurrent()
 end
 
 -- Remember what was just put on `applyTarget` (a connector or ALL_OUTPUTS).
-local function rememberApplied(applyTarget, path, info)
+local rememberApplied -- defined below
+
+-- The crop an item has for `connector` (made in the editor), if any.
+local function cropFor(item, connector)
+  for _, crop in ipairs(item.crops or {}) do
+    if crop.monitor == connector and type(crop.path) == "string" and crop.path ~= "" then
+      return crop.path
+    end
+  end
+  return nil
+end
+
+-- A single click uses the edited version: on each monitor the crop made for it, else
+-- `original`. Returns false (nothing set) when a monitor needs the original and there
+-- is none on disk.
+local function applyWithCrops(item, original, applyTarget)
+  local names = {}
+  if applyTarget == nil or applyTarget == common.ALL_OUTPUTS then
+    for _, output in ipairs(common.outputs()) do
+      table.insert(names, output.name)
+    end
+  else
+    names = { applyTarget }
+  end
+  local anyCrop = false
+  for _, name in ipairs(names) do
+    if cropFor(item, name) ~= nil then
+      anyCrop = true
+    elseif type(original) ~= "string" or original == "" then
+      return false
+    end
+  end
+  if not anyCrop then
+    common.setWallpaper(original, applyTarget)
+    rememberApplied(applyTarget, original, nil)
+    return true
+  end
+  for _, name in ipairs(names) do
+    local path = cropFor(item, name) or original
+    common.setWallpaper(path, name)
+    rememberApplied(name, path, nil)
+  end
+  return true
+end
+
+rememberApplied = function(applyTarget, path, info)
   if type(path) ~= "string" or path == "" then
     return
   end
@@ -693,6 +739,7 @@ local function openPreview(item)
     -- Already downloaded (library tile): preview and apply the local file.
     item = table.clone(item)
     item.localPath = downloadedIds[item.id]
+    item.crops = localById[item.id] and localById[item.id].crops
   end
   -- Videos / GIFs: shown by their thumbnail (no image to decode, no crop editor).
   local kind = item.kind
@@ -719,6 +766,7 @@ local function openPreview(item)
     key = item.key,
     cropDir = item.cropDir,
     cropStem = item.cropStem,
+    crops = item.crops,
     target = target,
     targetLabel = targetLabel(),
     reopenPanel = true,
@@ -871,6 +919,16 @@ end
 
 local function applyResult(item)
   if applying[item.id] then
+    return
+  end
+  local downloaded = localById[item.id]
+  if downloaded ~= nil and #(downloaded.crops or {}) > 0 and applyWithCrops(downloaded, downloaded.path, target) then
+    -- Downloaded and cropped before: the crops, like in My wallpapers.
+    refreshCurrent()
+    render()
+    if noctalia.getConfig("close_on_apply") == true then
+      panel.close()
+    end
     return
   end
   applying[item.id] = true
@@ -1329,7 +1387,9 @@ loadLocal = function()
       localItems = data.items or {}
       localBytes = data.bytes or 0
       downloadedIds = {}
+      localById = {}
       for _, item in ipairs(localItems) do
+        localById[item.id] = item
         if item.path ~= nil and item.path ~= "" then
           downloadedIds[item.id] = item.path
         end
@@ -1420,18 +1480,19 @@ local function applyLocal(item)
       panel.close()
     end
   end
-  if item.path ~= "" then
-    common.setWallpaper(item.path, applyTarget)
-    rememberApplied(applyTarget, item.path, nil)
+  if applyWithCrops(item, item.path, applyTarget) then
     done()
     return
   end
+  -- Only crops are left and a monitor needs the original: download it again.
   applying[item.id] = true
   render()
-  common.applyAsset(item.id, applyTarget, function(ok, _err, path)
+  common.downloadAsset(item.id, function(data)
     applying[item.id] = nil
-    if ok then
-      rememberApplied(applyTarget, path, nil)
+    if data.error ~= nil then
+      noctalia.notifyError(tr("title"), tr("errors.apply_failed", { error = data.error }))
+    else
+      applyWithCrops(item, data.path, applyTarget)
       loadLocal() -- the original is on disk again
     end
     done()
@@ -1471,6 +1532,7 @@ local function localTile(item)
       favorite = nil, -- no Immich heart from the Downloaded tab (avoids accidental changes)
       localPath = if item.path ~= "" then item.path else nil,
       fromDownloaded = true,
+      crops = item.crops,
       startEditing = startEditing,
     })
   end
@@ -1688,8 +1750,7 @@ local function monitorsShowingFile(index, path)
 end
 
 local function applyMine(item)
-  common.setWallpaper(item.path, target)
-  rememberApplied(target, item.path, nil)
+  applyWithCrops(item, item.path, target) -- the monitor's crop, if one was made
   refreshCurrent()
   render()
   if noctalia.getConfig("close_on_apply") == true then
@@ -1708,6 +1769,7 @@ local function openMinePreview(item, startEditing)
     fromDownloaded = true, -- no Immich favorite: the preview hides the heart
     cropDir = myCropDir(),
     cropStem = stemOf(item.path),
+    crops = item.crops,
     startEditing = startEditing,
   })
 end

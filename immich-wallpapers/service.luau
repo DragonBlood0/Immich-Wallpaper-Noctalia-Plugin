@@ -411,6 +411,65 @@ common.runHelper({ "live-status" }, function(data)
   reconcileLive(true)
 end)
 
+-- The download folder used to be flat; it is now split into Photos/ and Videos/ (with
+-- hidden .crops/ and .upscaled/). Sort what is still loose (safe to repeat: nothing
+-- left to move afterwards) and re-point monitors and playing videos at moved files.
+local function migrateLayout()
+  for output in pairs(live) do
+    graceUntil[output] = os.time() + 120 -- a video's file moves: don't stop it meanwhile
+  end
+  common.runHelper({ "migrate", "--src", common.downloadDir(), "--layout" }, function(data)
+    local moved = if type(data.moved) == "table" then data.moved else {}
+    -- Where a file of the download folder is now. Found by name rather than only from
+    -- this run's list: an earlier run may have moved it and been stopped (plugin
+    -- reloads) before it could re-point anything.
+    local root = common.downloadDir() .. "/"
+    local function relocate(path)
+      if type(path) ~= "string" then
+        return nil
+      end
+      if moved[path] ~= nil then
+        return moved[path]
+      end
+      if string.sub(path, 1, #root) ~= root or noctalia.fileExists(path) then
+        return nil
+      end
+      local name = string.match(path, "([^/]+)$")
+      for _, dir in ipairs({ common.photosDir(), common.videosDir(), common.photosDir() .. "/.crops", common.photosDir() .. "/.upscaled" }) do
+        if noctalia.fileExists(dir .. "/" .. name) then
+          return dir .. "/" .. name
+        end
+      end
+      return nil
+    end
+    for _, output in ipairs(common.outputs()) do
+      local new = relocate(noctalia.wallpaperPath(output.name))
+      if new ~= nil then
+        noctalia.setWallpaper(output.name, new)
+      end
+    end
+    local changed = false
+    for _, entry in pairs(live) do
+      local new = relocate(entry.video)
+      if new ~= nil then
+        entry.video = new
+        changed = true
+      end
+    end
+    if changed then
+      publishLive()
+    end
+    for output in pairs(live) do
+      graceUntil[output] = nil
+    end
+    if data.error ~= nil then
+      noctalia.log(`immich-wallpapers: sorting the download folder failed: {data.error}`)
+    end
+    reconcileLive(true)
+  end, 120000)
+end
+migrateLayout()
+
 -- No onExit cleanup on purpose: Noctalia drops API calls made from onExit, so the
 -- hidden wallpaper surface could not be shown again; stopping the player there would
 -- leave the output blank until Noctalia restarts. Turning the plugin off therefore
