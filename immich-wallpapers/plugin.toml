@@ -1,6 +1,6 @@
 id = "ryuo/immich-wallpapers"
 name = "Immich Wallpapers"
-version = "1.29.2"
+version = "1.29.3"
 plugin_api = 47
 author = "ryuo"
 license = "MIT"
@@ -62,7 +62,7 @@ key = "landscape_only"
 type = "bool"
 label_key = "settings.landscape_only.label"
 description_key = "settings.landscape_only.description"
-default = true
+default = false
 
 [[setting]]
 key = "min_width"

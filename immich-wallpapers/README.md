@@ -338,7 +338,7 @@ Right-clicking the bar widget sets a random photo on every monitor.
 | Allow Self-Signed Certificates | Skip TLS verification |
 | Download Directory | Where chosen photos and videos are saved, in `Photos/` and `Videos/` (each with hidden `.edited/` and `.upscaled/`); empty = `~/Pictures/Immich-Wallpapers` (downloads from the old default, `<wallpaper folder>/Immich`, are moved there once on update) |
 | Image Quality | Original file, converted full-size JPEG, or preview (~1440 px) |
-| Landscape Photos Only | Hide portrait photos |
+| Landscape Photos Only | Hide portrait photos (off by default) |
 | Minimum Width | Hide photos narrower than this (pixels, 0 = off) |
 | Results Per Page | Photos fetched per page |
 | Close Panel After Applying | Close the browser after setting a wallpaper |

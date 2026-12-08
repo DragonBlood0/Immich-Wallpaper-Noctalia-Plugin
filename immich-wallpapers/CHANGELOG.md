@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.29.3
+
+### Changed
+- **Landscape Photos Only** is now off by default, so portrait photos show in the Immich library unless you
+  turn it on. If you set it yourself before, your choice is kept.
+
 ## 1.29.2
 
 ### Fixed

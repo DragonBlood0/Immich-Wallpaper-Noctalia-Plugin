@@ -192,7 +192,7 @@ function M.searchArgs(mode, query, albumId, page, favoritesOnly, filters)
     "--size", tostring(type(size) == "number" and size or 40),
     "--min-width", tostring(type(minWidth) == "number" and minWidth or 0),
   }
-  if noctalia.getConfig("landscape_only") ~= false then
+  if noctalia.getConfig("landscape_only") == true then -- off by default: portraits show too
     table.insert(args, "--landscape")
   end
   if favoritesOnly then
