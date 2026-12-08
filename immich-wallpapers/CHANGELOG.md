@@ -1,5 +1,17 @@
 # Changelog
 
+## 1.27.2
+
+### Fixed
+- The preview and its editors were cut off on smaller screens: the video editor's rows weren't counted when
+  sizing the monitor view, and the bars had fixed minimum widths. The photo and monitor views now leave room
+  for every row of the bar or editor below them (plain preview, photo editor and video editor).
+
+### Added
+- **Editor Layout** setting: *Automatic* (default: the compact layout on screens narrower than 1700 px),
+  *Compact* or *Wide*. Compact puts the position sliders and the photo's buttons on their own rows and never
+  makes the editor wider than the screen.
+
 ## 1.27.1
 
 ### Fixed

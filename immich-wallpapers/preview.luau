@@ -25,7 +25,6 @@ local BAR_HEIGHT = 56 -- info bar under the photo, plus gap
 local TABS_HEIGHT = 50 -- monitor picker above the monitor view, plus gap
 local STAND_HEIGHT = 0 -- (no stand drawn under the monitor view)
 local BEZEL = 12
-local EDIT_HEIGHT = 104 -- editor toolbars (crop + upscale) under the monitor, plus gaps
 local BOX_PAD = 10 -- padding of the editor's combined box
 local ZOOM_MAX = 5
 local PREVIEW_MAX_W = 1920 -- live crop previews are rendered at most this wide
@@ -152,6 +151,8 @@ end
 
 -- Fully open size of the photo in logical px: its real pixel size, scaled down
 -- (never up) to fit the screen.
+local editorExtraHeight -- defined below (needs the editor's state); rows beyond the info bar
+
 local function targetSize(output)
   local screenW = output and output.width or 1920
   local screenH = output and output.height or 1080
@@ -164,7 +165,8 @@ local function targetSize(output)
   local w = photoW / scale
   local h = photoH / scale
   local maxW = screenW - 2 * MARGIN
-  local maxH = screenH - 2 * MARGIN - BAR_HEIGHT
+  -- room for the bar under the photo: two rows in the compact layout, more while editing
+  local maxH = screenH - 2 * MARGIN - BAR_HEIGHT - editorExtraHeight()
   local fit = math.min(1, maxW / w, maxH / h)
   return math.floor(w * fit), math.floor(h * fit), fit >= 0.999
 end
@@ -570,12 +572,57 @@ local function editFor(mon)
 end
 
 -- Size of the monitor's screen area in logical px (without the open animation).
+-- Compact editor: rows split in two and nothing wider than the screen. "auto" picks it
+-- on screens narrower than COMPACT_BELOW logical px (e.g. laptops).
+local COMPACT_BELOW = 1700
+local ROW_H = 40 -- one toolbar row of the editor box, with its gap
+
+local function compactLayout()
+  local layout = noctalia.getConfig("editor_layout")
+  if layout == "compact" then
+    return true
+  elseif layout == "wide" then
+    return false
+  end
+  local output = thisOutput()
+  return (output and output.width or 1920) < COMPACT_BELOW
+end
+
+-- Height the editor box needs under the monitor (beyond the info bar), so the monitor
+-- view shrinks to leave room for every row on short screens.
+editorExtraHeight = function()
+  local compact = compactLayout()
+  local infoRows = if compact then ROW_H else 0 -- the info bar splits in two
+  if editing then
+    return (if compact then 3 else 2) * ROW_H + 2 * BOX_PAD + infoRows
+  elseif videoEditing and data ~= nil and data.kind ~= nil then
+    local crop = if shownFillMode() == "crop" then (if compact then 2 else 1) else 0
+    return (2 + crop) * ROW_H + 2 * BOX_PAD + infoRows
+  end
+  return infoRows
+end
+
+-- A toolbar row; in the compact layout the controls first..last go to a second row.
+local function splitBar(key, width, children, first, last)
+  if not compactLayout() then
+    return ui.row({ key = key, width = width, gap = 6, align = "center", paddingH = 2, paddingV = 2 }, children)
+  end
+  local top, bottom = {}, {}
+  for i, node in ipairs(children) do
+    table.insert(if i >= first and i <= last then bottom else top, node)
+  end
+  return ui.column({ key = key, width = width, gap = 6, align = "stretch" }, {
+    ui.row({ key = key .. "-1", width = width, gap = 6, align = "center", paddingH = 2, paddingV = 2 }, top),
+    ui.row({ key = key .. "-2", width = width, gap = 6, align = "center", paddingH = 2, paddingV = 2 }, bottom),
+  })
+end
+
 local function screenArea(screenW, screenH, mon, showTabs)
   local ratio = if mon ~= nil and mon.height > 0 then mon.width / mon.height else 16 / 9
   local maxW = screenW - 2 * MARGIN - 2 * BEZEL
   local maxH = screenH - 2 * MARGIN - BAR_HEIGHT - STAND_HEIGHT - 2 * BEZEL
     - TABS_HEIGHT * (if showTabs == true then 1 elseif type(showTabs) == "number" then showTabs else 0)
-    - (if editing then EDIT_HEIGHT else 0)
+    - editorExtraHeight()
   -- Leave some room around it so it still reads as a monitor on an ultrawide.
   local innerW = math.min(maxW, screenW * 0.8, maxH * ratio)
   return innerW, innerW / ratio
@@ -1060,8 +1107,10 @@ local function videoCropToolbar(mon, width)
   local function iconButton(key, glyph, tooltip, onClick, enabled)
     return ui.button({ key = key, glyph = glyph, variant = "ghost", controlSize = "sm", tooltip = tooltip, enabled = enabled ~= false, onClick = onClick })
   end
-  local sliderW = math.max(120, math.floor((width - 520) / 3))
-  return ui.row({ key = "video-crop-bar", width = width, gap = 6, align = "center", paddingH = 2, paddingV = 2 }, {
+  local sliderW = if compactLayout()
+    then math.max(120, math.floor((width - 120) / 2))
+    else math.max(120, math.floor((width - 520) / 3))
+  return splitBar("video-crop-bar", width, {
     iconButton("video-zoom-out", "zoom-out", tr("edit.zoom_out"), function()
       setVideoZoom(mon, videoZoom / 1.1)
     end, videoZoom > 1.0001),
@@ -1118,7 +1167,7 @@ local function videoCropToolbar(mon, width)
       videoZoom, videoPx, videoPy = 1, 0.5, 0.5
       render()
     end }),
-  })
+  }, 5, 8)
 end
 
 local FILL_CHOICES = { "", "crop", "fit", "stretch", "center" }
@@ -1208,15 +1257,10 @@ local function editToolbar(mon, width)
   local function iconButton(key, glyph, tooltip, onClick)
     return ui.button({ key = key, glyph = glyph, variant = "ghost", controlSize = "sm", tooltip = tooltip, onClick = onClick })
   end
-  local sliderW = math.max(120, math.floor((width - 520) / 3))
-  return ui.row({
-    key = "edit-bar",
-    width = width,
-    gap = 6,
-    align = "center",
-    paddingH = 2,
-    paddingV = 2,
-  }, {
+  local sliderW = if compactLayout()
+    then math.max(120, math.floor((width - 120) / 2))
+    else math.max(120, math.floor((width - 520) / 3))
+  return splitBar("edit-bar", width, {
     ui.button({ key = "zoom-out", glyph = "zoom-out", variant = "ghost", controlSize = "sm", tooltip = tr("edit.zoom_out"), enabled = edit.zoom > ZOOM_MIN + 0.001, onClick = function()
       setZoom(mon, edit.zoom / 1.1)
     end }),
@@ -1276,7 +1320,7 @@ local function editToolbar(mon, width)
       stopEditing()
       render()
     end }),
-  })
+  }, 5, 8) -- compact: the two position sliders get their own row
 end
 
 -- Monitor frame with the photo filled into it. Returns the node and its width.
@@ -1552,6 +1596,7 @@ render = function()
     table.insert(info, ui.label({ text = status, fontSize = 12, color = statusColor, maxLines = 1, maxWidth = 460 }))
     table.insert(info, ui.spacer({ flexGrow = 1 }))
   end
+  local infoTextCount = #info -- compact layout: the buttons after these get their own row
   -- Crop editor toggle (not for videos / GIFs, which mpvpaper fills to the screen).
   if #monitors() > 0 and data.kind == nil then
     local edited = mon ~= nil and edits[mon.name] ~= nil
@@ -1675,7 +1720,22 @@ render = function()
     table.insert(children, monitorTabs(mon))
   end
   table.insert(children, photo)
-  local boxW = math.max(viewWidth, 760)
+  local compact = compactLayout()
+  local boxW = math.min(math.max(viewWidth, if compact then 0 else 760), screenW - 2 * MARGIN)
+  -- The info bar: one row, or (compact) the text on one and the buttons on another.
+  local function infoRows(width)
+    if not compact then
+      return { ui.row({ key = "bar", width = width, gap = 10, align = "center", paddingH = 2, paddingV = 2 }, info) }
+    end
+    local text, buttons = {}, { ui.spacer({ flexGrow = 1 }) }
+    for i, node in ipairs(info) do
+      table.insert(if i <= infoTextCount then text else buttons, node)
+    end
+    return {
+      ui.row({ key = "bar", width = width, gap = 10, align = "center", paddingH = 2, paddingV = 2 }, text),
+      ui.row({ key = "bar-buttons", width = width, gap = 8, align = "center", paddingH = 2, paddingV = 2 }, buttons),
+    }
+  end
   if inMonitor and editing and mon ~= nil then
     -- Editor: crop controls, Upscale and the photo bar share one box.
     local innerW = boxW - 2 * BOX_PAD
@@ -1687,11 +1747,13 @@ render = function()
       fill = "surface",
       radius = 12,
       padding = BOX_PAD,
-    }, {
-      editToolbar(mon, innerW),
-      upscaleToolbar(mon, innerW),
-      ui.row({ key = "bar", width = innerW, gap = 10, align = "center", paddingH = 2, paddingV = 2 }, info),
-    }))
+    }, (function()
+      local rows = { editToolbar(mon, innerW), upscaleToolbar(mon, innerW) }
+      for _, row in ipairs(infoRows(innerW)) do
+        table.insert(rows, row)
+      end
+      return rows
+    end)()))
   elseif videoEditing and data.kind ~= nil then
     local innerW = boxW - 2 * BOX_PAD
     local volumeRow, fillRow = videoToolbars(innerW)
@@ -1700,7 +1762,9 @@ render = function()
     if shownFillMode() == "crop" and cropMon ~= nil then
       table.insert(rows, videoCropToolbar(cropMon, innerW)) -- move / zoom, like a photo crop
     end
-    table.insert(rows, ui.row({ key = "bar", width = innerW, gap = 10, align = "center", paddingH = 2, paddingV = 2 }, info))
+    for _, row in ipairs(infoRows(innerW)) do
+      table.insert(rows, row)
+    end
     table.insert(children, ui.column({
       key = "editor-box",
       width = boxW,
@@ -1710,6 +1774,17 @@ render = function()
       radius = 12,
       padding = BOX_PAD,
     }, rows))
+  elseif compact then
+    table.insert(children, ui.column({
+      key = "bar-box",
+      width = boxW,
+      gap = 2,
+      align = "stretch",
+      fill = "surface",
+      radius = 10,
+      paddingH = 10,
+      paddingV = 4,
+    }, infoRows(boxW - 20)))
   else
     table.insert(children, ui.row({
       key = "bar",

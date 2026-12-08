@@ -1,6 +1,6 @@
 id = "ryuo/immich-wallpapers"
 name = "Immich Wallpapers"
-version = "1.27.1"
+version = "1.27.2"
 plugin_api = 47
 author = "ryuo"
 license = "MIT"
@@ -90,6 +90,18 @@ type = "bool"
 label_key = "settings.close_on_apply.label"
 description_key = "settings.close_on_apply.description"
 default = false
+
+[[setting]]
+key = "editor_layout"
+type = "select"
+label_key = "settings.editor_layout.label"
+description_key = "settings.editor_layout.description"
+default = "auto"
+options = [
+  { value = "auto", label_key = "settings.editor_layout.options.auto" },
+  { value = "compact", label_key = "settings.editor_layout.options.compact" },
+  { value = "wide", label_key = "settings.editor_layout.options.wide" },
+]
 
 [[setting]]
 key = "live_audio"

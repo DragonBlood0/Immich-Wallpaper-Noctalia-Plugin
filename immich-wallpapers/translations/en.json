@@ -110,6 +110,15 @@
       "label": "Close Panel After Applying",
       "description": "Close the browser as soon as a wallpaper is set"
     },
+    "editor_layout": {
+      "label": "Editor Layout",
+      "description": "How the preview's editor fits the screen. Automatic uses the compact layout on screens narrower than 1700 px",
+      "options": {
+        "auto": "Automatic",
+        "compact": "Compact (small screens)",
+        "wide": "Wide (one row each)"
+      }
+    },
     "live_audio": {
       "label": "Play Sound of Video Wallpapers",
       "description": "Video wallpapers play muted unless this is on"
