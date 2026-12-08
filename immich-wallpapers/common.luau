@@ -380,6 +380,28 @@ end
 
 -- ── Outputs / wallpaper ─────────────────────────────────────────────────────
 
+-- Compact layout for the whole plugin (panel rows and the preview's editor): the
+-- "editor_layout" setting, where "auto" picks it on screens narrower than 1700
+-- logical px (e.g. laptops). output: the screen in question ({ width }), nil = focused.
+M.COMPACT_BELOW = 1700
+function M.compactLayout(output)
+  local layout = noctalia.getConfig("editor_layout")
+  if layout == "compact" then
+    return true
+  elseif layout == "wide" then
+    return false
+  end
+  if output == nil then
+    local name = noctalia.focusedOutputName()
+    for _, o in ipairs(noctalia.outputs()) do
+      if o.name == name then
+        output = o
+      end
+    end
+  end
+  return ((output and output.width) or 1920) < M.COMPACT_BELOW
+end
+
 function M.outputs()
   local list = noctalia.outputs() or {}
   table.sort(list, function(a, b)

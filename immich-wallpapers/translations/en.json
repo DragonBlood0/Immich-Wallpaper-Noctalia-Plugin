@@ -111,8 +111,8 @@
       "description": "Close the browser as soon as a wallpaper is set"
     },
     "editor_layout": {
-      "label": "Editor Layout",
-      "description": "How the preview's editor fits the screen. Automatic uses the compact layout on screens narrower than 1700 px",
+      "label": "Layout",
+      "description": "How the panel and the preview's editor fit the screen. Compact uses narrower controls and icon-only buttons in the panel and splits the editor's rows. Automatic uses it on screens narrower than 1700 px",
       "options": {
         "auto": "Automatic",
         "compact": "Compact (small screens)",

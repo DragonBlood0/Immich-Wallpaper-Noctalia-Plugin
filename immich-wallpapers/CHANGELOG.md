@@ -1,5 +1,19 @@
 # Changelog
 
+## 1.29.1
+
+### Changed
+- The resolution filter's **≥ / = / ≤** button is always filled with the theme's primary color, so it reads
+  as a button in every mode.
+- The **Layout** setting (was Editor Layout) now covers the whole plugin. In the compact layout (automatic on
+  screens narrower than 1700 px) the panel uses narrower dropdowns, hides the "Sort" label and shows
+  **Add images** as an icon button (name in its tooltip), so nothing runs past the panel's edge on laptops.
+  The preview's editor keeps its compact layout as before.
+
+### Fixed
+- **Add images…** in My wallpapers ran a little past the panel's edge in the normal layout: that row's
+  dropdowns are slightly narrower, so it lines up with the rest.
+
 ## 1.29.0
 
 ### Added

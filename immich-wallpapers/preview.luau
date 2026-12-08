@@ -643,19 +643,11 @@ end
 
 -- Size of the monitor's screen area in logical px (without the open animation).
 -- Compact editor: rows split in two and nothing wider than the screen. "auto" picks it
--- on screens narrower than COMPACT_BELOW logical px (e.g. laptops).
-local COMPACT_BELOW = 1700
+-- on screens narrower than common.COMPACT_BELOW logical px (e.g. laptops).
 local ROW_H = 40 -- one toolbar row of the editor box, with its gap
 
 local function compactLayout()
-  local layout = noctalia.getConfig("editor_layout")
-  if layout == "compact" then
-    return true
-  elseif layout == "wide" then
-    return false
-  end
-  local output = thisOutput()
-  return (output and output.width or 1920) < COMPACT_BELOW
+  return common.compactLayout(thisOutput() or { width = 1920 })
 end
 
 -- Height the editor box needs under the monitor (beyond the info bar), so the monitor

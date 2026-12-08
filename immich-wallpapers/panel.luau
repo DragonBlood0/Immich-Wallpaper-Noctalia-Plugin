@@ -2249,9 +2249,8 @@ function resMode.button(key, mode, onClick)
   return ui.button({
     key = key,
     text = if mode == "exact" then "=" elseif mode == "max" then "≤" else "≥",
-    variant = "ghost",
+    variant = "primary", -- always filled, so it reads as a button in every mode
     controlSize = "sm",
-    selected = mode ~= "min",
     tooltip = tr(`filters.resolution_mode.{mode}`),
     onClick = onClick,
   })
@@ -2292,7 +2291,7 @@ local function filterRow()
   table.insert(children, ui.glyph({ name = "dimensions", size = 16, color = "on_surface_variant" }))
   table.insert(children, ui.select({
     key = "resolution",
-    width = 175,
+    width = if common.compactLayout() then 150 else 175,
     options = resolutionLabels(resMode.library),
     selectedIndex = resolutionIndex - 1,
     enabled = configured,
@@ -2302,7 +2301,7 @@ local function filterRow()
   table.insert(children, ui.glyph({ name = "aspect-ratio", size = 16, color = "on_surface_variant" }))
   table.insert(children, ui.select({
     key = "aspect",
-    width = 165,
+    width = if common.compactLayout() then 140 else 165,
     options = aspectLabels(),
     selectedIndex = aspectIndex - 1,
     enabled = configured,
@@ -2360,7 +2359,7 @@ local function wallFilterRow()
   table.insert(children, ui.glyph({ name = "dimensions", size = 16, color = "on_surface_variant" }))
   table.insert(children, ui.select({
     key = "wall-resolution",
-    width = 175,
+    width = if common.compactLayout() then 150 else 175,
     options = resolutionLabels(resMode.wall),
     selectedIndex = wallResIndex - 1,
     onChange = function(index, _text)
@@ -2381,7 +2380,7 @@ local function wallFilterRow()
   table.insert(children, ui.glyph({ name = "aspect-ratio", size = 16, color = "on_surface_variant" }))
   table.insert(children, ui.select({
     key = "wall-aspect",
-    width = 165,
+    width = if common.compactLayout() then 140 else 165,
     options = aspectLabels(),
     selectedIndex = wallAspectIndex - 1,
     onChange = function(index, _text)
@@ -2713,7 +2712,7 @@ local function renderNow()
       ui.label({ text = tr("apply_to"), color = "on_surface_variant" }),
       ui.select({
         key = key,
-        width = 215, -- room for the type filter and sort in the same row
+        width = if common.compactLayout() then 170 else 195, -- room for the type filter, sort and Add images in the same row
         options = targetLabels,
         selectedIndex = targetIndex,
         onChange = "onTargetChanged",
@@ -2805,7 +2804,7 @@ local function renderNow()
     ui.label({ text = tr("apply_to"), color = "on_surface_variant" }),
     ui.select({
       key = "target",
-      width = 280,
+      width = if common.compactLayout() then 210 else 280,
       options = targetLabels,
       selectedIndex = targetIndex,
       onChange = "onTargetChanged",
@@ -2821,10 +2820,10 @@ local function renderNow()
     }),
     ui.spacer({ flexGrow = 1 }),
     ui.glyph({ name = "arrows-sort", size = 16, color = "on_surface_variant" }),
-    ui.label({ text = tr("sort.label"), color = "on_surface_variant" }),
+    ui.label({ text = tr("sort.label"), color = "on_surface_variant", visible = not common.compactLayout() }),
     ui.select({
       key = "sort",
-      width = 170,
+      width = if common.compactLayout() then 140 else 170,
       options = sortLabels(),
       selectedIndex = sortIndex - 1,
       onChange = "onSortChanged",
@@ -2873,7 +2872,7 @@ local function renderNow()
         targetSelect("target-local"),
         ui.select({
           key = "wall-type",
-          width = 118,
+          width = 112,
           options = typeLabels(),
           selectedIndex = wallTypeIndex - 1,
           onChange = function(index, _text)
@@ -2888,7 +2887,7 @@ local function renderNow()
         ui.glyph({ name = "arrows-sort", size = 16, color = "on_surface_variant" }),
         ui.select({
           key = "wall-sort",
-          width = 125,
+          width = 115,
           options = sortLabels(),
           selectedIndex = wallSortIndex - 1,
           onChange = function(index, _text)
@@ -2928,7 +2927,7 @@ local function renderNow()
             noctalia.runAsync({ "xdg-open", common.myDir() }, function(_res) end, 10000)
           end
         end }),
-        ui.button({ key = "mine-add", visible = showSystem, text = tr("mine.add"), glyph = "photo-plus", variant = "primary", controlSize = "sm", enabled = not importing, onClick = importImages }),
+        ui.button({ key = "mine-add", visible = showSystem, text = if common.compactLayout() then nil else tr("mine.add"), tooltip = tr("mine.add"), glyph = "photo-plus", variant = "primary", controlSize = "sm", enabled = not importing, onClick = importImages }),
       }),
       wallFilterRow(),
       ui.row({ gap = 8, align = "center" }, {
@@ -2984,7 +2983,7 @@ local function renderNow()
             noctalia.runAsync({ "xdg-open", common.myDir() }, function(_res) end, 10000)
           end
         end }),
-        ui.button({ key = "mine-add", text = tr("mine.add"), glyph = "photo-plus", variant = "primary", controlSize = "sm", enabled = not importing, onClick = importImages }),
+        ui.button({ key = "mine-add", text = if common.compactLayout() then nil else tr("mine.add"), tooltip = tr("mine.add"), glyph = "photo-plus", variant = "primary", controlSize = "sm", enabled = not importing, onClick = importImages }),
       }),
       ui.label({ text = tr("mine.folder_hint", { dir = common.myDir() }), color = "on_surface_variant", fontSize = 11, maxLines = 1 }),
       ui.scroll({ key = "mine-results", flexGrow = 1, gap = 12, onScroll = onWallScroll, revealKey = if tab == "mine" then revealId else nil }, { if localStarsOnly then mixedGrid(true, showSystem) else myGrid() }),

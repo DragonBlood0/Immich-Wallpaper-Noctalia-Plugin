@@ -342,7 +342,7 @@ Right-clicking the bar widget sets a random photo on every monitor.
 | Minimum Width | Hide photos narrower than this (pixels, 0 = off) |
 | Results Per Page | Photos fetched per page |
 | Close Panel After Applying | Close the browser after setting a wallpaper |
-| Editor Layout | How the preview's editor fits the screen: Automatic (compact below 1700 px wide), Compact (rows split for small screens) or Wide |
+| Layout | How the panel and the preview's editor fit the screen: Automatic (compact below 1700 px wide), Compact (narrower controls and icon-only buttons in the panel, editor rows split) or Wide |
 | Play Sound of Video Wallpapers | Video wallpapers play muted unless this is on |
 | Pause Video Wallpapers When Hidden | Pause a video while windows cover the whole screen (mpvpaper's auto-pause), to save CPU and battery |
 
