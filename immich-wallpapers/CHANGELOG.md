@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.29.2
+
+### Fixed
+- **All types** in the Immich library showed only photos: the type was not passed on to the helper, which
+  then used its default (images). It now searches photos and videos together; **Images** and **Videos**
+  are unchanged.
+
+### Changed
+- A help text's example monitor name is now generic.
+
 ## 1.29.1
 
 ### Changed

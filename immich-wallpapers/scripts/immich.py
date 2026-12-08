@@ -2718,7 +2718,7 @@ def main():
     i.add_argument("--id", required=True)
 
     ls_ = sub.add_parser("live-start")
-    ls_.add_argument("--monitor", required=True, help="output connector, e.g. DP-3")
+    ls_.add_argument("--monitor", required=True, help="output connector, e.g. DP-1")
     ls_.add_argument("--path", required=True)
     ls_.add_argument("--fill", default="crop")
     ls_.add_argument("--audio", action="store_true")

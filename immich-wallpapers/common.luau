@@ -213,9 +213,10 @@ function M.searchArgs(mode, query, albumId, page, favoritesOnly, filters)
       table.insert(args, "--exclude-albums")
       table.insert(args, table.concat(filters.excludeAlbums, ","))
     end
-    if filters.media == "videos" then
+    -- (no flag = the helper's default, images)
+    if filters.media == "videos" or filters.media == "all" then
       table.insert(args, "--media")
-      table.insert(args, "videos")
+      table.insert(args, filters.media)
     end
     if (filters.minResW or 0) > 0 or (filters.minResH or 0) > 0 then
       table.insert(args, "--min-res-w")
