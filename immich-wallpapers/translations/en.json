@@ -203,12 +203,20 @@
     "black": "Black"
   },
   "filters": {
+    "resolution_mode": {
+      "min": "Showing this resolution or larger. Click to show exactly this resolution",
+      "exact": "Showing exactly this resolution. Click to show this resolution or smaller",
+      "max": "Showing this resolution or smaller. Click to show this resolution or larger"
+    },
     "color_any": "Any color",
     "clear": "Clear filters",
     "resolution": {
       "any": "Any resolution",
       "monitor": "≥ My monitor ({size})",
-      "fhd": "≥ 1920×1080",
+      "hd": "≥ 1280×720 (HD)",
+      "wxga": "≥ 1366×768",
+      "hdplus": "≥ 1600×900 (HD+)",
+      "fhd": "≥ 1920×1080 (Full HD)",
       "qhd": "≥ 2560×1440",
       "uwqhd": "≥ 3440×1440",
       "4k": "≥ 3840×2160 (4K)",

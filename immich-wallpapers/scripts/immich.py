@@ -357,6 +357,7 @@ class Filters:
         self.aspect_tol = args.aspect_tol if args.aspect_tol > 0 else 0.04
         self.min_res_w = max(0, args.min_res_w)
         self.min_res_h = max(0, args.min_res_h)
+        self.res_mode = getattr(args, "res_mode", "min") or "min"
         if self.color and self.color not in COLOR_NAMES:
             raise ImmichError(f"Unknown color filter: {self.color}")
         album_ids = [a for a in (args.exclude_albums or "").split(",") if a.strip()]
@@ -386,7 +387,15 @@ class Filters:
         if self.min_width and w and w < self.min_width:
             return False
         if self.min_res_w or self.min_res_h:
-            if not (w and h) or w < self.min_res_w or h < self.min_res_h:
+            if not (w and h):
+                return False
+            if self.res_mode == "exact":
+                if w != self.min_res_w or h != self.min_res_h:
+                    return False
+            elif self.res_mode == "max":
+                if w > self.min_res_w or h > self.min_res_h:
+                    return False
+            elif w < self.min_res_w or h < self.min_res_h:
                 return False
         if self.aspect:
             if not (w and h) or abs(w / h - self.aspect) > self.aspect * self.aspect_tol:
@@ -2636,6 +2645,8 @@ def main():
     s.add_argument("--aspect-tol", type=float, default=0.04, help="relative tolerance")
     s.add_argument("--min-res-w", type=int, default=0)
     s.add_argument("--min-res-h", type=int, default=0)
+    s.add_argument("--res-mode", choices=("min", "exact", "max"), default="min",
+                   help="--min-res-w x --min-res-h as the minimum (default), the exact size, or the maximum")
     s.add_argument("--exclude-albums", default="", help="comma-separated album ids to hide")
     s.add_argument("--media", choices=["all", "images", "photos", "videos"], default="images")
 

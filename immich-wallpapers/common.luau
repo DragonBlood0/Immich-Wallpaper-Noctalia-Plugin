@@ -222,6 +222,10 @@ function M.searchArgs(mode, query, albumId, page, favoritesOnly, filters)
       table.insert(args, tostring(math.floor(filters.minResW or 0)))
       table.insert(args, "--min-res-h")
       table.insert(args, tostring(math.floor(filters.minResH or 0)))
+      if filters.resMode == "exact" or filters.resMode == "max" then
+        table.insert(args, "--res-mode")
+        table.insert(args, filters.resMode)
+      end
     end
   end
   return args

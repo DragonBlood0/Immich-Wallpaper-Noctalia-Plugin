@@ -46,6 +46,9 @@ local COLORS = {
 local RESOLUTIONS = {
   { key = "any" },
   { key = "monitor" },
+  { key = "hd", w = 1280, h = 720 },
+  { key = "wxga", w = 1366, h = 768 },
+  { key = "hdplus", w = 1600, h = 900 },
   { key = "fhd", w = 1920, h = 1080 },
   { key = "qhd", w = 2560, h = 1440 },
   { key = "uwqhd", w = 3440, h = 1440 },
@@ -117,6 +120,26 @@ local lastMineView = "downloaded" -- (My wallpapers is one view now; kept for ol
 local showSystem = false -- My wallpapers also lists the system wallpapers folder
 local wallSortIndex = 1 -- My wallpapers sort (same choices as the library; "default" = newest first)
 local wallSortReversed = false
+-- Resolution filter mode per tab: "min" = the chosen size or larger, "exact" = exactly
+-- it, "max" = it or smaller. (One table: the panel chunk is at Luau's 200-local limit.)
+local resMode = { library = "min", wall = "min", order = { "min", "exact", "max" } }
+
+function resMode.next(mode)
+  for i, m in ipairs(resMode.order) do
+    if m == mode then
+      return resMode.order[i % #resMode.order + 1]
+    end
+  end
+  return "min"
+end
+
+function resMode.read(value)
+  -- (true = the earlier on/off "exactly" setting)
+  if value == true then
+    return "exact"
+  end
+  return if value == "exact" or value == "max" then value else "min"
+end
 -- My wallpapers filters (same choices as the library, applied to the local files)
 local wallColor = ""
 local wallResIndex = 1
@@ -253,6 +276,7 @@ local function persist()
     downloadedFavoritesOnly = localStarsOnly,
     color = colorFilter,
     resolution = RESOLUTIONS[resolutionIndex].key,
+    resolutionMode = resMode.library,
     aspect = ASPECTS[aspectIndex].key,
     sort = SORTS[sortIndex],
     sortReversed = sortReversed,
@@ -265,6 +289,7 @@ local function persist()
     wallSortReversed = wallSortReversed,
     wallColor = wallColor,
     wallResolution = RESOLUTIONS[wallResIndex].key,
+    wallResolutionMode = resMode.wall,
     wallAspect = ASPECTS[wallAspectIndex].key,
   })
 end
@@ -340,6 +365,7 @@ local function currentWallParams()
   wallParams = {
     minW = minW,
     minH = minH,
+    mode = resMode.wall,
     ratio = if asp.key == "monitor" then (if refH > 0 then refW / refH else nil) else asp.ratio,
     tol = asp.tol or 0.03,
   }
@@ -362,7 +388,10 @@ local function wallAccepts(item)
   local isVideo = item.kind == "video" -- GIFs count as images, as in Immich
   if (wantType == "images" and isVideo) or (wantType == "videos" and not isVideo) then
     ok = false
-  elseif (p.minW > 0 or p.minH > 0) and (w <= 0 or h <= 0 or w < p.minW or h < p.minH) then
+  elseif (p.minW > 0 or p.minH > 0) and (w <= 0 or h <= 0
+    or (p.mode == "min" and (w < p.minW or h < p.minH))
+    or (p.mode == "exact" and (w ~= p.minW or h ~= p.minH))
+    or (p.mode == "max" and (w > p.minW or h > p.minH))) then
     ok = false
   elseif p.ratio ~= nil and (w <= 0 or h <= 0 or math.abs(w / h - p.ratio) > p.ratio * p.tol) then
     ok = false
@@ -387,6 +416,7 @@ local function currentFilters()
   elseif res.w ~= nil then
     filters.minResW, filters.minResH = res.w, res.h
   end
+  filters.resMode = resMode.library
 
   local aspect = ASPECTS[aspectIndex]
   if aspect.key == "monitor" then
@@ -2199,16 +2229,32 @@ local function swatch(entry)
   })
 end
 
-local function resolutionLabels()
+-- The labels follow the mode: "≥ 1280×720 (HD)", "1280×720 (HD)", "≤ 1280×720 (HD)".
+local function resolutionLabels(mode)
   local labels = {}
   for _, r in ipairs(RESOLUTIONS) do
-    if r.key == "monitor" then
-      table.insert(labels, tr("filters.resolution.monitor", { size = monitorLabel() }))
-    else
-      table.insert(labels, tr(`filters.resolution.{r.key}`))
+    local text = if r.key == "monitor"
+      then tr("filters.resolution.monitor", { size = monitorLabel() })
+      else tr(`filters.resolution.{r.key}`)
+    if mode ~= "min" and r.key ~= "any" then
+      text = string.gsub(text, "^≥%s*", if mode == "max" then "≤ " else "")
     end
+    table.insert(labels, text)
   end
   return labels
+end
+
+-- The ≥ / = button beside a resolution dropdown.
+function resMode.button(key, mode, onClick)
+  return ui.button({
+    key = key,
+    text = if mode == "exact" then "=" elseif mode == "max" then "≤" else "≥",
+    variant = "ghost",
+    controlSize = "sm",
+    selected = mode ~= "min",
+    tooltip = tr(`filters.resolution_mode.{mode}`),
+    onClick = onClick,
+  })
 end
 
 local function aspectLabels()
@@ -2247,11 +2293,12 @@ local function filterRow()
   table.insert(children, ui.select({
     key = "resolution",
     width = 175,
-    options = resolutionLabels(),
+    options = resolutionLabels(resMode.library),
     selectedIndex = resolutionIndex - 1,
     enabled = configured,
     onChange = "onResolutionChanged",
   }))
+  table.insert(children, resMode.button("resolution-mode", resMode.library, "onResolutionModeChanged"))
   table.insert(children, ui.glyph({ name = "aspect-ratio", size = 16, color = "on_surface_variant" }))
   table.insert(children, ui.select({
     key = "aspect",
@@ -2314,7 +2361,7 @@ local function wallFilterRow()
   table.insert(children, ui.select({
     key = "wall-resolution",
     width = 175,
-    options = resolutionLabels(),
+    options = resolutionLabels(resMode.wall),
     selectedIndex = wallResIndex - 1,
     onChange = function(index, _text)
       local i = (tonumber(index) or 0) + 1
@@ -2325,6 +2372,12 @@ local function wallFilterRow()
       end
     end,
   }))
+  table.insert(children, resMode.button("wall-resolution-mode", resMode.wall, function()
+    resMode.wall = resMode.next(resMode.wall)
+    wallParams = nil
+    persist()
+    render()
+  end))
   table.insert(children, ui.glyph({ name = "aspect-ratio", size = 16, color = "on_surface_variant" }))
   table.insert(children, ui.select({
     key = "wall-aspect",
@@ -3104,6 +3157,16 @@ function onResolutionChanged(index, _text)
   onFiltersChanged()
 end
 
+function onResolutionModeChanged()
+  resMode.library = resMode.next(resMode.library)
+  if RESOLUTIONS[resolutionIndex].key == "any" then
+    persist() -- nothing to search again: only the labels change
+    render()
+  else
+    onFiltersChanged()
+  end
+end
+
 function onAspectChanged(index, _text)
   local newIndex = (tonumber(index) or 0) + 1
   if ASPECTS[newIndex] == nil then
@@ -3269,6 +3332,8 @@ local function restoreUiState()
       resolutionIndex = i
     end
   end
+  resMode.library = resMode.read(if saved.resolutionMode ~= nil then saved.resolutionMode else saved.resolutionExact)
+  resMode.wall = resMode.read(if saved.wallResolutionMode ~= nil then saved.wallResolutionMode else saved.wallResolutionExact)
   for i, a in ipairs(ASPECTS) do
     if a.key == saved.aspect then
       aspectIndex = i

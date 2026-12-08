@@ -274,7 +274,7 @@ The photo on the selected monitor is outlined and labelled *Current wallpaper*.
   - **Color**: click a swatch (red, orange, yellow, green, teal, blue, purple, pink, brown, white, grey, black) to show
     only photos whose average color falls in that family; click it again, or the crossed-out palette, for any color.
     The color comes from each photo's Immich thumbhash, so it reflects the overall tone of the photo.
-  - **Resolution**: at least 1920×1080, 2560×1440, 3440×1440, 4K, 5K, or at least your monitor's resolution.
+  - **Resolution**: at least 1280×720 (HD), 1366×768, 1600×900 (HD+), 1920×1080, 2560×1440, 3440×1440, 4K, 5K, or at least your monitor's resolution. The button beside it cycles the mode: that size or larger (≥), exactly that size (=), or that size or smaller (≤).
   - **Aspect ratio**: 16:9, 16:10, 21:9, 32:9, 3:2, 4:3, 1:1, 9:16, or the same shape as your monitor. An aspect ratio
     filter overrides *Landscape Photos Only*, so 9:16 works.
   - "My monitor" options follow the monitor chosen under **Apply to** (the largest monitor for *All monitors*).

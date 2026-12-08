@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.29.0
+
+### Added
+- Resolution filter options below Full HD: **≥ 1280×720 (HD)**, **≥ 1366×768** and **≥ 1600×900 (HD+)**,
+  in the Immich library and in My wallpapers. 1920×1080 is now labelled Full HD.
+- A mode button beside the resolution filter, clicked to cycle: **≥** the chosen resolution or larger (as
+  before), **=** exactly that resolution, **≤** that resolution or smaller (also for your monitor's
+  resolution). The dropdown's labels follow the mode, and each tab remembers its choice.
+
 ## 1.28.2
 
 ### Fixed
