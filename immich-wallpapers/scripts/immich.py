@@ -679,7 +679,10 @@ def prune_dir(folder, keep, keep_path=None):
 # Download folder layout: <root>/Photos and <root>/Videos (videos and animated GIFs),
 # each with hidden .crops/ and .upscaled/ folders. Files from before the split may
 # still sit in <root> itself (and are moved by `migrate --layout`).
-PHOTOS_SUB, VIDEOS_SUB, CROPS_DIR = "Photos", "Videos", ".crops"
+# .edited/ holds the last edit per monitor: a crop (<stem>_crop-<monitor>-…) or, for
+# an upscale without a crop, a hard link to the upscaled copy (<stem>_up-<monitor>.ext).
+# It used to be called .crops (moved over by `migrate`).
+PHOTOS_SUB, VIDEOS_SUB, CROPS_DIR, LEGACY_CROPS_DIR = "Photos", "Videos", ".edited", ".crops"
 
 
 def media_subdir(root, name):
@@ -689,7 +692,8 @@ def media_subdir(root, name):
 def download_folders(root):
     """Every folder a download of ours may be in."""
     photos, videos = os.path.join(root, PHOTOS_SUB), os.path.join(root, VIDEOS_SUB)
-    return [photos, videos, os.path.join(photos, CROPS_DIR), os.path.join(videos, CROPS_DIR), root]
+    return [photos, videos, os.path.join(photos, CROPS_DIR), os.path.join(videos, CROPS_DIR),
+            os.path.join(photos, LEGACY_CROPS_DIR), os.path.join(videos, LEGACY_CROPS_DIR), root]
 
 
 def ensure_layout(root):
@@ -939,9 +943,11 @@ def cmd_crop(args):
     if args.replace_prefix:
         folder = os.path.dirname(dest)
         prefix = os.path.basename(args.replace_prefix)
+        # "<stem>_crop-<monitor>-": also drop that monitor's upscale-only edit
+        up_prefix = prefix.replace("_crop-", "_up-", 1)[:-1] + "." if "_crop-" in prefix else None
         for name in os.listdir(folder):
             path = os.path.join(folder, name)
-            if name.startswith(prefix) and path != dest and not name.endswith(".part"):
+            if (name.startswith(prefix) or (up_prefix and name.startswith(up_prefix))) and path != dest and not name.endswith(".part"):
                 try:
                     os.remove(path)
                 except OSError:
@@ -962,16 +968,19 @@ def parse_crop_name(name):
     import re
 
     m = re.match(r"^(.+)_crop-(.+)-(\d+)-(\d+)-(\d+)\.\w+$", name)
-    if not m:
-        return None
-    return {"stem": m.group(1), "monitor": m.group(2), "zoom": int(m.group(3)) / 1000,
-            "px": int(m.group(4)) / 1000, "py": int(m.group(5)) / 1000}
+    if m:
+        return {"stem": m.group(1), "monitor": m.group(2), "zoom": int(m.group(3)) / 1000,
+                "px": int(m.group(4)) / 1000, "py": int(m.group(5)) / 1000, "kind": "crop"}
+    m = re.match(r"^(.+)_up-(.+)\.\w+$", name)
+    if m:
+        return {"stem": m.group(1), "monitor": m.group(2), "kind": "up"}
+    return None
 
 
 def crop_entry(path):
     c = parse_crop_name(os.path.basename(path)) or {}
-    return {"path": path, "monitor": c.get("monitor", ""), "zoom": c.get("zoom", 1),
-            "px": c.get("px", 0.5), "py": c.get("py", 0.5)}
+    return {"path": path, "monitor": c.get("monitor", ""), "kind": c.get("kind", "crop"),
+            "zoom": c.get("zoom", 1), "px": c.get("px", 0.5), "py": c.get("py", 0.5)}
 
 
 def parse_local_name(name):
@@ -980,11 +989,11 @@ def parse_local_name(name):
 
     global LOCAL_RE
     if LOCAL_RE is None:
-        LOCAL_RE = re.compile(r"^immich_([0-9a-fA-F-]{36})(?:_crop-(.+)-\d+-\d+-\d+)?\.(\w+)$")
+        LOCAL_RE = re.compile(r"^immich_([0-9a-fA-F-]{36})(?:_crop-(.+)-\d+-\d+-\d+|_up-(.+))?\.(\w+)$")
     m = LOCAL_RE.match(name)
     if not m:
         return None
-    return m.group(1), m.group(2) or ""
+    return m.group(1), m.group(2) or m.group(3) or ""
 
 
 def local_thumb(path, st):
@@ -1308,6 +1317,70 @@ def cmd_spinner(args):
     return {"frames": frames}
 
 
+def clear_edits(folder, stem, monitor):
+    """Drops a monitor's edits of `stem` in folder (and the old .crops beside it)."""
+    removed = []
+    crop_prefix, up_prefix = f"{stem}_crop-{monitor}-", f"{stem}_up-{monitor}."
+    for d in (folder, os.path.join(os.path.dirname(folder), LEGACY_CROPS_DIR)):
+        try:
+            names = os.listdir(d)
+        except OSError:
+            continue
+        for name in names:
+            if name.startswith(crop_prefix) or name.startswith(up_prefix):
+                c = parse_crop_name(name)
+                if c is not None and c["monitor"] == monitor:
+                    try:
+                        os.remove(os.path.join(d, name))
+                        removed.append(os.path.join(d, name))
+                    except OSError:
+                        pass
+    return removed
+
+
+def cmd_edit_record(args):
+    """The last edit of `stem` for a monitor, set from the preview: --src (an upscaled
+    copy, kept as a hard link in --dir) or nothing (the original: no edit)."""
+    folder = os.path.expanduser(args.dir)
+    removed = clear_edits(folder, args.stem, args.monitor)
+    if not args.src:
+        return {"path": "", "removed": len(removed)}
+    src = os.path.expanduser(args.src)
+    if not os.path.isfile(src):
+        raise ImmichError(f"File not found: {src}")
+    os.makedirs(folder, exist_ok=True)
+    dest = os.path.join(folder, f"{args.stem}_up-{args.monitor}{os.path.splitext(src)[1].lower()}")
+    try:
+        os.link(src, dest)  # no extra space; the upscaled copy stays in .upscaled
+    except OSError:
+        import shutil
+
+        shutil.copy2(src, dest)
+    return {"path": dest, "removed": len(removed)}
+
+
+def migrate_edited(folder):
+    """<folder>/.crops -> <folder>/.edited (the old name)."""
+    moved = {}
+    old, new = os.path.join(folder, LEGACY_CROPS_DIR), os.path.join(folder, CROPS_DIR)
+    if not os.path.isdir(old):
+        return moved
+    os.makedirs(new, exist_ok=True)
+    for name in sorted(os.listdir(old)):
+        src, dst = os.path.join(old, name), os.path.join(new, name)
+        if os.path.isfile(src) and not os.path.exists(dst):
+            try:
+                os.replace(src, dst)
+                moved[src] = dst
+            except OSError:
+                pass
+    try:
+        os.rmdir(old)
+    except OSError:
+        pass
+    return moved
+
+
 def migrate_layout(root):
     """Sort a flat download folder into Photos/ and Videos/: originals into their
     folder, crops into Photos/.crops, .upscaled copies into Photos/.upscaled. Only
@@ -1315,6 +1388,8 @@ def migrate_layout(root):
     moved, skipped = {}, []
     if not os.path.isdir(root):
         return {"moved": moved, "skipped": skipped}
+    for sub in (PHOTOS_SUB, VIDEOS_SUB):
+        moved.update(migrate_edited(os.path.join(root, sub)))
     ensure_layout(root)
 
     def move(old, new):
@@ -1357,6 +1432,8 @@ def cmd_migrate(args):
 
     if args.layout:
         return migrate_layout(os.path.realpath(os.path.expanduser(args.src)))
+    if args.edited:
+        return {"moved": migrate_edited(os.path.realpath(os.path.expanduser(args.src))), "skipped": []}
     src = os.path.realpath(os.path.expanduser(args.src))
     dst = os.path.realpath(os.path.expanduser(args.dst))
     moved, skipped = {}, []
@@ -1452,13 +1529,14 @@ def cmd_mine(args):
             pass
     entries.sort(key=lambda e: e[1].st_mtime, reverse=True)
     crops_by_stem = {}
-    try:
-        for name in os.listdir(os.path.join(folder, CROPS_DIR)):
-            c = parse_crop_name(name)
-            if c is not None:
-                crops_by_stem.setdefault(c["stem"], []).append(crop_entry(os.path.join(folder, CROPS_DIR, name)))
-    except OSError:
-        pass
+    for sub in (CROPS_DIR, LEGACY_CROPS_DIR):
+        try:
+            for name in os.listdir(os.path.join(folder, sub)):
+                c = parse_crop_name(name)
+                if c is not None:
+                    crops_by_stem.setdefault(c["stem"], []).append(crop_entry(os.path.join(folder, sub, name)))
+        except OSError:
+            pass
 
     def build(entry):
         path, st = entry
@@ -2577,6 +2655,12 @@ def main():
     mg.add_argument("--src", required=True)
     mg.add_argument("--dst", default="")
     mg.add_argument("--layout", action="store_true", help="sort --src into Photos/ and Videos/")
+    mg.add_argument("--edited", action="store_true", help="move --src/.crops to --src/.edited")
+    er = sub.add_parser("edit-record")
+    er.add_argument("--dir", required=True, help="the .edited folder")
+    er.add_argument("--stem", required=True)
+    er.add_argument("--monitor", required=True)
+    er.add_argument("--src", default="", help="upscaled copy now on that monitor; empty = the original")
     sub.add_parser("upscayl-info")
     up = sub.add_parser("upscale")
     up.add_argument("--src", required=True)
@@ -2668,6 +2752,7 @@ def main():
         "upscale": cmd_upscale,
         "delete": cmd_delete,
         "live-start": cmd_live_start,
+        "edit-record": cmd_edit_record,
         "live-stop": cmd_live_stop,
         "live-status": cmd_live_status,
         "live-poster": cmd_live_poster,

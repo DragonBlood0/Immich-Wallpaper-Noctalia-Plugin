@@ -1,5 +1,17 @@
 # Changelog
 
+## 1.28.1
+
+### Fixed
+- A photo that was only upscaled (not cropped) was set as the original again on a single click. Every
+  **Set as wallpaper** from the preview now records each monitor's last edit, and a click applies it: a
+  crop, or the upscaled copy. Setting the plain original clears that monitor's edit.
+
+### Changed
+- The hidden `.crops/` folders are now `.edited/` (download folder and your own wallpapers folder). They hold
+  the last edit per monitor: crops, and upscaled copies as hard links (no extra space). Existing crops are
+  moved over when the plugin starts, and wallpapers using them are re-pointed.
+
 ## 1.28.0
 
 ### Changed

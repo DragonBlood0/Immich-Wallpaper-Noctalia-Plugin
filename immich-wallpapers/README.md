@@ -222,15 +222,16 @@ The photo on the selected monitor is outlined and labelled *Current wallpaper*.
   The preview button always opens the whole photo; double-click opens the crop editor.
 - **Click a photo** (either tab) to set it as wallpaper; **double-click** it to open the full-size preview in the
   crop editor instead (nothing is applied until you press **Set as wallpaper** there).
-  A photo you cropped before is set **as cropped**: on each monitor the crop made for it (other monitors get the
-  original), also from its Immich library tile once downloaded. Videos likewise keep their saved fill, crop and
+  A photo you edited before is set **as edited**: on each monitor its last edit there (a crop, or the upscaled
+  copy if you only upscaled it; other monitors get the original), also from its Immich library tile once
+  downloaded. Setting the plain original from the preview clears that monitor's edit. Videos likewise keep their saved fill, crop and
   volume. Editing (the edit button or double-click) always starts from the **original**, with the previous crop
   already set, so you can adjust it instead of starting over.
 - **Preview → Edit image**: zoom (100%, where the photo exactly fills the monitor, up to 500%) and pan the photo inside the monitor's aspect
   ratio: **drag the photo with the mouse** to move it and **scroll the wheel** to zoom in and out around the pointer,
   or use the sliders under the monitor; the monitor shows the exact result live as you go. **Set as wallpaper** then
   crops the downloaded original to the monitor's exact resolution (`immich_<id>_crop-<monitor>-….jpg` in
-  `Photos/.crops` of the download folder) and uses that file. **Apply to** at the top picks the monitor (or all monitors). Crops are per
+  `Photos/.edited` of the download folder) and uses that file. **Apply to** at the top picks the monitor (or all monitors). Crops are per
   monitor: with all monitors, use the **Crop for** buttons to crop each one (monitors you don't crop get the normal photo).
   Needs Pillow (`python-pillow` on Arch, or `pip install pillow`).
 - **Upscale (Upscayl)**: the editor's second row upscales the photo with the [Upscayl](https://upscayl.org) app's
@@ -253,7 +254,7 @@ The photo on the selected monitor is outlined and labelled *Current wallpaper*.
 - **System wallpapers** (the Show system wallpapers switch in My wallpapers): your own images (jpg, png, webp, bmp),
   videos and GIFs from your Noctalia wallpaper folder, or the folder set in **My Wallpapers Folder**; the Immich
   download folder and hidden folders are left out, subfolders one level deep are included. **Add images…** opens a
-  file chooser (zenity, kdialog or yad) and copies the picked images or videos in. Click to set, double-click for the crop editor (crops go to a hidden `.crops` folder there), trash
+  file chooser (zenity, kdialog or yad) and copies the picked images or videos in. Click to set, double-click for the crop editor (edits go to a hidden `.edited` folder there), trash
   button moves a file to the trash (asks first; not while in use).
 - **Wallpapers** (My wallpapers, marked Local): every photo saved in the download folder, newest first, one
   tile per photo. Crops made in the preview are never listed separately: they belong to their photo's tile, which
@@ -335,7 +336,7 @@ Right-clicking the bar widget sets a random photo on every monitor.
 | Server URL | Immich address, e.g. `https://photos.example.com` |
 | API Key | Immich API key. Marked as a credential: `noctalia config export --credentials omit` leaves it out and `--credentials blank` empties it, so you can share your config without it |
 | Allow Self-Signed Certificates | Skip TLS verification |
-| Download Directory | Where chosen photos and videos are saved, in `Photos/` and `Videos/` (each with hidden `.crops/` and `.upscaled/`); empty = `~/Pictures/Immich-Wallpapers` (downloads from the old default, `<wallpaper folder>/Immich`, are moved there once on update) |
+| Download Directory | Where chosen photos and videos are saved, in `Photos/` and `Videos/` (each with hidden `.edited/` and `.upscaled/`); empty = `~/Pictures/Immich-Wallpapers` (downloads from the old default, `<wallpaper folder>/Immich`, are moved there once on update) |
 | Image Quality | Original file, converted full-size JPEG, or preview (~1440 px) |
 | Landscape Photos Only | Hide portrait photos |
 | Minimum Width | Hide photos narrower than this (pixels, 0 = off) |
@@ -369,10 +370,10 @@ noctalia msg plugin ryuo/immich-wallpapers:service all stop-live           # sto
   ```
   ~/Pictures/Immich-Wallpapers/
   ├── Photos/        photos
-  │   ├── .crops/      crops made in the editor
+  │   ├── .edited/     the last edit per monitor (crops; upscaled copies as hard links)
   │   └── .upscaled/   Upscayl copies
   └── Videos/        videos and animated GIFs
-      ├── .crops/
+      ├── .edited/
       └── .upscaled/
   ```
 

@@ -268,10 +268,35 @@ local function cropTarget(connector)
   if type(data.cropDir) == "string" and data.cropDir ~= "" then
     return data.cropDir, `{data.cropStem}_crop-{connector}-`
   end
-  return common.photosDir() .. "/.crops", `immich_{data.id}_crop-{connector}-`
+  return common.photosDir() .. "/.edited", `immich_{data.id}_crop-{connector}-`
 end
 
 -- Applies the photo; monitors with a crop edit get their own cropped file.
+-- Remembers what a monitor got from "Set as wallpaper" as its last edit (a single
+-- click on the tile applies it later): the upscaled copy, or nothing for the original.
+-- Crops record themselves (the crop file in .edited replaces older edits).
+local function recordEdit(name, upscaledPath)
+  local folder, prefix = cropTarget(name)
+  local stem = string.match(prefix, "^(.*)_crop%-")
+  if folder == nil or stem == nil then
+    return
+  end
+  local args = { "edit-record", "--dir", folder, "--stem", stem, "--monitor", name }
+  if type(upscaledPath) == "string" and upscaledPath ~= "" then
+    table.insert(args, "--src")
+    table.insert(args, upscaledPath)
+  end
+  common.runHelper(args, function(_data) end)
+end
+
+local function recordEdits(names)
+  for _, name in ipairs(names) do
+    if edits[name] == nil then
+      recordEdit(name, if upscaled ~= nil then upscaled.path else nil)
+    end
+  end
+end
+
 local function applyWithEdits(onDone)
   local id = data.id
   local targetName = data.target or common.ALL_OUTPUTS
@@ -305,12 +330,15 @@ local function applyWithEdits(onDone)
     end
   end
   if not anyEdit and type(data.localPath) == "string" then
-    -- A downloaded file from the Downloaded tab: use it as is.
+    -- A downloaded file from the Downloaded tab: use it as is (the upscaled copy when
+    -- one is in use).
     common.setWallpaper(data.localPath, targetName)
+    recordEdits(names)
     onDone(true, { [targetName] = data.localPath }, data.localPath)
     return
   end
   if not anyEdit then
+    recordEdits(names) -- the original: drops earlier edits of these monitors
     common.applyAsset(id, targetName, function(ok, err, path)
       onDone(ok, if ok then { [targetName] = path } else nil, path)
     end)
@@ -346,6 +374,7 @@ local function applyWithEdits(onDone)
       if edit == nil or mon == nil then
         common.setWallpaper(dl.path, name)
         paths[name] = dl.path
+        recordEdit(name, if upscaled ~= nil then upscaled.path else nil)
         finish()
       else
         local folder, prefix = cropTarget(name)
@@ -578,7 +607,7 @@ local function restoreCrops()
     known[mon.name] = true
   end
   for _, crop in ipairs(data.crops) do
-    if known[crop.monitor] and edits[crop.monitor] == nil then
+    if known[crop.monitor] and edits[crop.monitor] == nil and crop.kind ~= "up" then
       edits[crop.monitor] = {
         zoom = math.clamp(tonumber(crop.zoom) or 1, 1, 5),
         px = math.clamp(tonumber(crop.px) or 0.5, 0, 1),

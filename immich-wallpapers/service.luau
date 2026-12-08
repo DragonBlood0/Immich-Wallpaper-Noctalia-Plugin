@@ -418,6 +418,9 @@ local function migrateLayout()
   for output in pairs(live) do
     graceUntil[output] = os.time() + 120 -- a video's file moves: don't stop it meanwhile
   end
+  -- own wallpapers first (.crops -> .edited), then the download folder; re-pointing
+  -- happens once both are done
+  common.runHelper({ "migrate", "--src", common.myDir(), "--edited" }, function(_mine)
   common.runHelper({ "migrate", "--src", common.downloadDir(), "--layout" }, function(data)
     local moved = if type(data.moved) == "table" then data.moved else {}
     -- Where a file of the download folder is now. Found by name rather than only from
@@ -431,11 +434,19 @@ local function migrateLayout()
       if moved[path] ~= nil then
         return moved[path]
       end
-      if string.sub(path, 1, #root) ~= root or noctalia.fileExists(path) then
+      if noctalia.fileExists(path) then
+        return nil
+      end
+      -- .crops was renamed .edited (download folder and own wallpapers alike)
+      local renamed = string.gsub(path, "/%.crops/", "/.edited/")
+      if renamed ~= path and noctalia.fileExists(renamed) then
+        return renamed
+      end
+      if string.sub(path, 1, #root) ~= root then
         return nil
       end
       local name = string.match(path, "([^/]+)$")
-      for _, dir in ipairs({ common.photosDir(), common.videosDir(), common.photosDir() .. "/.crops", common.photosDir() .. "/.upscaled" }) do
+      for _, dir in ipairs({ common.photosDir(), common.videosDir(), common.photosDir() .. "/.edited", common.photosDir() .. "/.upscaled" }) do
         if noctalia.fileExists(dir .. "/" .. name) then
           return dir .. "/" .. name
         end
@@ -466,6 +477,7 @@ local function migrateLayout()
       noctalia.log(`immich-wallpapers: sorting the download folder failed: {data.error}`)
     end
     reconcileLive(true)
+  end, 120000)
   end, 120000)
 end
 migrateLayout()

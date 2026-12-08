@@ -514,7 +514,7 @@ end
 -- Remember what was just put on `applyTarget` (a connector or ALL_OUTPUTS).
 local rememberApplied -- defined below
 
--- The crop an item has for `connector` (made in the editor), if any.
+-- The last edit an item has for `connector` (a crop, or an upscaled copy), if any.
 local function cropFor(item, connector)
   for _, crop in ipairs(item.crops or {}) do
     if crop.monitor == connector and type(crop.path) == "string" and crop.path ~= "" then
@@ -1239,10 +1239,14 @@ local function systemWallpaperFor(current)
     return current
   end
   local dir = common.myDir()
-  local crops, upscaled = dir .. "/.crops/", dir .. "/.upscaled/"
-  if string.sub(current, 1, #crops) == crops then
-    return derivedStem(string.sub(current, #crops + 1), "_crop%-")
-  elseif string.sub(current, 1, #upscaled) == upscaled then
+  local upscaled = dir .. "/.upscaled/"
+  for _, edited in ipairs({ dir .. "/.edited/", dir .. "/.crops/" }) do
+    if string.sub(current, 1, #edited) == edited then
+      local rest = string.sub(current, #edited + 1)
+      return derivedStem(rest, "_crop%-") or derivedStem(rest, "_up%-")
+    end
+  end
+  if string.sub(current, 1, #upscaled) == upscaled then
     return derivedStem(string.sub(current, #upscaled + 1), "_upscayl%-")
   end
   return nil
@@ -1684,7 +1688,7 @@ end
 -- ── My wallpapers tab ───────────────────────────────────────────────────────
 
 local function myCropDir()
-  return common.myDir() .. "/.crops"
+  return common.myDir() .. "/.edited"
 end
 
 
@@ -1723,7 +1727,7 @@ end
 -- copy of it made in the preview). Built once per render, not once per tile.
 local function showingIndex()
   local dir = common.myDir()
-  local derived = { `{dir}/.crops/`, `{dir}/.upscaled/` }
+  local derived = { `{dir}/.edited/`, `{dir}/.crops/`, `{dir}/.upscaled/` }
   local byPath, byStem = {}, {}
   for _, output in ipairs(common.outputs()) do
     local current = wallpaperFor(output.name)
@@ -1733,7 +1737,9 @@ local function showingIndex()
       for _, prefix in ipairs(derived) do
         if string.sub(current, 1, #prefix) == prefix then
           local file = string.sub(current, #prefix + 1)
-          local stem = string.match(file, "^(.*)_crop%-") or string.match(file, "^(.*)_upscayl%-")
+          local stem = string.match(file, "^(.*)_crop%-")
+            or string.match(file, "^(.*)_up%-")
+            or string.match(file, "^(.*)_upscayl%-")
           if stem ~= nil then
             byStem[stem] = byStem[stem] or {}
             table.insert(byStem[stem], output.name)
