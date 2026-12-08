@@ -275,6 +275,27 @@ end
 -- Remembers what a monitor got from "Set as wallpaper" as its last edit (a single
 -- click on the tile applies it later): the upscaled copy, or nothing for the original.
 -- Crops record themselves (the crop file in .edited replaces older edits).
+local function fillMode()
+  local mode = noctalia.getSetting("wallpaper.fill_mode")
+  return if type(mode) == "string" and mode ~= "" then mode else "crop"
+end
+
+-- The edit that counts for a monitor when applying. Opening the editor gives each
+-- monitor a 100% centred edit; untouched, that is exactly what Noctalia's own crop
+-- fill shows, so the monitor gets the whole file (the upscaled copy when one is in
+-- use) instead of a screen-sized crop of it.
+local function effectiveEdit(name)
+  local edit = edits[name]
+  if edit == nil then
+    return nil
+  end
+  local untouched = math.abs(edit.zoom - 1) < 0.001 and math.abs(edit.px - 0.5) < 0.001 and math.abs(edit.py - 0.5) < 0.001
+  if untouched and fillMode() == "crop" then
+    return nil
+  end
+  return edit
+end
+
 local function recordEdit(name, upscaledPath)
   local folder, prefix = cropTarget(name)
   local stem = string.match(prefix, "^(.*)_crop%-")
@@ -291,7 +312,7 @@ end
 
 local function recordEdits(names)
   for _, name in ipairs(names) do
-    if edits[name] == nil then
+    if effectiveEdit(name) == nil then
       recordEdit(name, if upscaled ~= nil then upscaled.path else nil)
     end
   end
@@ -325,7 +346,7 @@ local function applyWithEdits(onDone)
   end
   local anyEdit = false
   for _, name in ipairs(names) do
-    if edits[name] ~= nil then
+    if effectiveEdit(name) ~= nil then
       anyEdit = true
     end
   end
@@ -369,7 +390,7 @@ local function applyWithEdits(onDone)
       end
     end
     for _, name in ipairs(names) do
-      local edit = edits[name]
+      local edit = effectiveEdit(name)
       local mon = monByName[name]
       if edit == nil or mon == nil then
         common.setWallpaper(dl.path, name)
@@ -506,11 +527,6 @@ local function fitTarget()
 end
 
 local FIT_BY_MODE = { crop = "cover", fit = "contain", stretch = "stretch", center = "contain" }
-
-local function fillMode()
-  local mode = noctalia.getSetting("wallpaper.fill_mode")
-  return if type(mode) == "string" and mode ~= "" then mode else "crop"
-end
 
 -- The video editor's starting values: what was chosen for this video before (kept by
 -- the service, by Immich id or file path), else muted / full volume per the setting.

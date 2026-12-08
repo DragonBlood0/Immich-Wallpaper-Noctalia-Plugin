@@ -3,7 +3,7 @@
 [[plugin]]
 id = "ryuo/immich-wallpapers"
 name = "Immich Wallpapers"
-version = "1.28.1"
+version = "1.28.2"
 author = "ryuo"
 license = "MIT"
 icon = "photo"

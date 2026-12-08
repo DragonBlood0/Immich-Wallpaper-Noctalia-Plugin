@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.28.2
+
+### Fixed
+- Upscaling a photo in the editor and then pressing **Set as wallpaper** (with or without **Done**) still set
+  the non-upscaled look: opening the editor gives each monitor a 100% centred crop, and that untouched crop
+  was rendered at screen size instead of using the upscaled file. An untouched crop now counts as no crop
+  (when Noctalia's fill mode is crop, which shows it the same way), so the monitor gets the upscaled file
+  itself, and a single click on the tile later applies it again.
+
 ## 1.28.1
 
 ### Fixed
