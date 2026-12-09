@@ -1642,7 +1642,8 @@ render = function()
     -- No full-size image for these: the still frame stands in for the moving wallpaper.
     status = tr(if data.kind == "video" then "preview.live_video" else "preview.live_gif")
   elseif not hasFull then
-    status = tr("preview.loading")
+    local progress = if type(data.id) == "string" then common.progressText(data.id) else nil
+    status = if progress ~= nil then `{tr("preview.loading")}  {progress}` else tr("preview.loading")
   elseif inMonitor and editError ~= nil then
     status, statusColor = editError, "error"
   elseif inMonitor and mon ~= nil and edits[mon.name] ~= nil then
@@ -1732,7 +1733,15 @@ render = function()
     local done = data.downloaded == true
     table.insert(info, ui.button({
       key = "download",
-      text = tr(if done then "download.done_short" elseif downloadBusy then "download.busy" else "download.button"),
+      text = (function()
+        if downloadBusy then
+          local progress = common.progressText(data.id)
+          if progress ~= nil then
+            return progress -- "12.3 / 50.0 MB"
+          end
+        end
+        return tr(if done then "download.done_short" elseif downloadBusy then "download.busy" else "download.button")
+      end)(),
       glyph = if done then "circle-check" else "download",
       variant = "ghost",
       controlSize = "sm",
@@ -1758,7 +1767,9 @@ render = function()
   end
   table.insert(info, ui.button({
     key = "apply",
-    text = if applying then tr("applying") else tr("preview.apply", { target = data.targetLabel or "" }),
+    text = if applying
+      then (if type(data.id) == "string" and common.progressText(data.id) ~= nil then `{tr("applying")}  {common.progressText(data.id)}` else tr("applying"))
+      else tr("preview.apply", { target = data.targetLabel or "" }),
     glyph = "photo-check",
     variant = "primary",
     controlSize = "sm",
@@ -1899,6 +1910,14 @@ function onFrameTick(deltaMs)
     end
   end
 end
+
+-- Download progress (common.runDownload): the full-size load, Download and apply
+-- show "12.3 / 50.0 MB".
+noctalia.state.watch("downloadProgress", function(_value)
+  if data ~= nil and type(data.id) == "string" then
+    render()
+  end
+end)
 
 noctalia.state.watch("preview", function(value)
   if value == nil then

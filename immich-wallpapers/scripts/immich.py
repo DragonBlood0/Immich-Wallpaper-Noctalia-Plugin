@@ -18,6 +18,7 @@ import os
 import ssl
 import subprocess
 import sys
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -656,11 +657,37 @@ def cmd_search(args):
     }
 
 
-def save_stream(resp, dest):
+def write_progress(path, done, total):
+    """{"done": bytes, "total": bytes or 0} for the plugin to show (12.3 / 50.0 MB)."""
+    if not path:
+        return
+    tmp = f"{path}.{os.getpid()}.tmp"
+    try:
+        with open(tmp, "w", encoding="utf-8") as fh:
+            json.dump({"done": done, "total": total}, fh)
+        os.replace(tmp, path)
+    except OSError:
+        pass
+
+
+def save_stream(resp, dest, progress=None, total_hint=0):
     tmp = dest + ".part"
+    try:
+        total = int(resp.headers.get("Content-Length") or 0)
+    except ValueError:
+        total = 0
+    total = total or total_hint
+    done, last = 0, 0.0
+    write_progress(progress, 0, total)
     with resp, open(tmp, "wb") as fh:
         while chunk := resp.read(1 << 16):
             fh.write(chunk)
+            done += len(chunk)
+            now = time.monotonic()
+            if progress and now - last >= 0.25:
+                write_progress(progress, done, total)
+                last = now
+    write_progress(progress, done, max(total, done))
     if os.path.getsize(tmp) == 0:
         os.remove(tmp)
         raise ImmichError("Server returned an empty file")
@@ -777,7 +804,9 @@ def cmd_download(args):
             last_error = ImmichError(f"Unsupported media type {ctype or 'unknown'}")
             continue
         dest = os.path.join(media_subdir(dest_dir, prefix + ext) if args.split else dest_dir, prefix + ext)
-        save_stream(resp, dest)
+        # Immich's own size of the original, for servers that send no Content-Length
+        size_hint = int(((info.get("exifInfo") or {}).get("fileSizeInByte") or 0)) if kind == "original" else 0
+        save_stream(resp, dest, getattr(args, "progress", None), size_hint)
         if args.keep > 0 and not args.split:
             prune_dir(dest_dir, args.keep, keep_path=dest)
         return {"path": dest, "cached": False, "source": kind}
@@ -2655,6 +2684,7 @@ def main():
     d.add_argument("--dest-dir", required=True)
     d.add_argument("--quality", choices=["original", "fullsize", "preview"], default="original")
     d.add_argument("--reuse-dir", action="append", help="also reuse an existing file from this folder")
+    d.add_argument("--progress", help="file to keep {done, total} bytes in while downloading")
     d.add_argument("--keep", type=int, default=0, help="prune dest-dir to this many files (0 = never)")
     d.add_argument("--split", action="store_true", help="dest-dir is the download folder: save into Photos/ or Videos/")
 

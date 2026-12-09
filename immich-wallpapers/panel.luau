@@ -1111,7 +1111,11 @@ local function tile(item)
 
   local caption
   local captionColor = "on_surface_variant"
-  if busy then
+  local progress = if busy or downloading[item.id] then common.progressText(item.id) else nil
+  if progress ~= nil then
+    caption = progress -- "12.3 / 50.0 MB" while it downloads
+    captionColor = "primary"
+  elseif busy then
     caption = tr("applying")
     captionColor = "primary"
   elseif isCurrent then
@@ -3393,6 +3397,13 @@ end)
 
 -- The service started or stopped a video wallpaper: "Now showing" and the tile
 -- marks follow.
+-- A download's progress changed (common.runDownload): tiles show "12.3 / 50.0 MB".
+noctalia.state.watch("downloadProgress", function(_value)
+  if next(downloading) ~= nil or next(applying) ~= nil then
+    render()
+  end
+end)
+
 -- The preview's Download button saved an item: mark its tile, list it in My wallpapers.
 noctalia.state.watch("libraryDownloaded", function(value)
   if type(value) == "table" and type(value.id) == "string" then

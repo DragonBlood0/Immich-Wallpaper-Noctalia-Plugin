@@ -1,5 +1,17 @@
 # Changelog
 
+## 1.30.0
+
+### Added
+- Download progress in size: while a photo or video downloads (the Download button, Set as wallpaper, or the
+  preview's full-size load), its tile caption and the preview show e.g. **12.3 / 50.0 MB** (or GB for very
+  large files; just the amount so far if the server sends no size).
+
+### Fixed
+- Large files timed out: downloads were cut off after 60 seconds, so a big original or video on a slower
+  connection failed. They now run in the background with no time limit; a connection that stops sending data
+  for 30 seconds still fails. A download also keeps going if the panel or preview closes meanwhile.
+
 ## 1.29.3
 
 ### Changed

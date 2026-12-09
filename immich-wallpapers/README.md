@@ -319,6 +319,9 @@ The photo on the selected monitor is outlined and labelled *Current wallpaper*.
 - **Download** (Immich library): the download button under every photo or video, and in the preview bar, saves it
   to the download folder without setting it as wallpaper; it then shows a check mark and appears in My wallpapers.
   Previews of already downloaded items use the local file.
+  While a photo or video downloads (Download, Set as wallpaper, or the preview's full-size load), its tile and
+  the preview show the progress, e.g. **12.3 / 50.0 MB**. Large files have no time limit; only a connection
+  that stops sending data for 30 seconds fails.
 
 Right-clicking the bar widget sets a random photo on every monitor.
 

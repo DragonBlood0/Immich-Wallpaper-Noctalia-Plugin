@@ -482,6 +482,18 @@ local function migrateLayout()
 end
 migrateLayout()
 
+-- Result / progress files of detached jobs whose panel or preview closed before they
+-- finished (common.runHelperDetached, common.runDownload).
+do
+  local dataDir = noctalia.pluginDataDir()
+  if dataDir ~= nil then
+    noctalia.runAsync({
+      "find", dataDir, "-maxdepth", "1", "(", "-name", "job-*.json", "-o", "-name", "download-*.progress", ")",
+      "-mmin", "+60", "-delete",
+    }, function(_res) end, 10000)
+  end
+end
+
 -- No onExit cleanup on purpose: Noctalia drops API calls made from onExit, so the
 -- hidden wallpaper surface could not be shown again; stopping the player there would
 -- leave the output blank until Noctalia restarts. Turning the plugin off therefore

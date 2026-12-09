@@ -135,10 +135,11 @@ function M.runHelper(args, onDone, timeoutMs)
 end
 
 -- Like runHelper, for jobs that can run longer than Noctalia lets runAsync wait
--- (upscaling, the file chooser, the live crop stream): the helper runs detached
--- and writes its answer to a file, which is checked every `pollMs`.
+-- (downloads, upscaling, the file chooser, the live crop stream): the helper runs
+-- detached and writes its answer to a file, which is checked every `pollMs`;
+-- onPoll() runs on each check (e.g. to read a progress file).
 local jobSeq = 0
-function M.runHelperDetached(args, onDone, pollMs)
+function M.runHelperDetached(args, onDone, pollMs, onPoll)
   local configPath, err = writeConnectionFile()
   local dataDir = noctalia.pluginDataDir()
   if configPath == nil or dataDir == nil then
@@ -156,6 +157,9 @@ function M.runHelperDetached(args, onDone, pollMs)
   end
   local interval = string.format("%.2f", (pollMs or 500) / 1000)
   local function poll()
+    if onPoll ~= nil then
+      onPoll()
+    end
     if noctalia.fileExists(resultPath) then
       local data = noctalia.json.decode(noctalia.readFile(resultPath) or "")
       noctalia.runAsync({ "rm", "-f", resultPath }, function(_res) end, 5000)
@@ -294,10 +298,78 @@ function M.fetchFull(assetId, onDone)
   if type(quality) ~= "string" or quality == "" then
     quality = "original"
   end
-  M.runHelper({
+  M.runDownload(assetId, {
     "download", "--id", assetId, "--dest-dir", M.previewDir(), "--quality", quality,
     "--reuse-dir", M.downloadDir(), "--keep", "30",
   }, onDone)
+end
+
+-- ── Downloads ────────────────────────────────────────────────────────────────
+-- Downloads run detached, so a large original or video is not cut off by a timeout;
+-- a stalled connection still fails (the helper's socket timeout). While one runs,
+-- shared state "downloadProgress" holds { [assetId] = { done, total, at } } (bytes;
+-- at = nowMs of the last update), which the panel and the preview show.
+local DOWNLOAD_POLL_MS = 300 -- fast enough to show a few steps even for a short download
+local PROGRESS_STALE_MS = 5000 -- an entry not updated for this long is from a dropped job
+
+local function publishProgress(assetId, entry)
+  local all = noctalia.state.get("downloadProgress")
+  local updated = if type(all) == "table" then table.clone(all) else {}
+  updated[assetId] = entry
+  noctalia.state.set("downloadProgress", updated)
+end
+
+function M.runDownload(assetId, args, onDone)
+  local dataDir = noctalia.pluginDataDir()
+  local progressPath = if dataDir ~= nil then `{dataDir}/download-{noctalia.nowMs()}-{math.random(100000)}.progress` else nil
+  local argv = table.clone(args)
+  if progressPath ~= nil then
+    table.insert(argv, "--progress")
+    table.insert(argv, progressPath)
+  end
+  local lastDone = -1
+  M.runHelperDetached(argv, function(data)
+    if progressPath ~= nil then
+      noctalia.runAsync({ "rm", "-f", progressPath }, function(_res) end, 5000)
+    end
+    if lastDone >= 0 then
+      publishProgress(assetId, nil)
+    end
+    onDone(data)
+  end, DOWNLOAD_POLL_MS, function()
+    if progressPath == nil or not noctalia.fileExists(progressPath) then
+      return
+    end
+    local p = noctalia.json.decode(noctalia.readFile(progressPath) or "")
+    if type(p) == "table" and type(p.done) == "number" then
+      lastDone = p.done
+      publishProgress(assetId, { done = p.done, total = tonumber(p.total) or 0, at = noctalia.nowMs() })
+    end
+  end)
+end
+
+local function megabytes(bytes)
+  if bytes >= 1024 * 1024 * 1024 then
+    return string.format("%.2f GB", bytes / (1024 * 1024 * 1024))
+  end
+  return string.format("%.1f MB", bytes / (1024 * 1024))
+end
+
+-- "12.3 / 50.0 MB" (or "12.3 MB" when the size is unknown) while the asset is
+-- downloading; nil otherwise.
+function M.progressText(assetId)
+  local all = noctalia.state.get("downloadProgress")
+  local p = if type(all) == "table" then all[assetId] else nil
+  if type(p) ~= "table" or noctalia.nowMs() - (p.at or 0) > PROGRESS_STALE_MS then
+    return nil
+  end
+  if (p.total or 0) > 0 then
+    local total = megabytes(p.total)
+    local unit = string.match(total, "%a+$")
+    local done = if unit == "GB" then string.format("%.2f", p.done / (1024 * 1024 * 1024)) else string.format("%.1f", p.done / (1024 * 1024))
+    return `{done} / {total}`
+  end
+  return megabytes(p.done)
 end
 
 -- This plugin's version, read once from the installed plugin.toml (so it always
@@ -527,7 +599,7 @@ function M.downloadAsset(assetId, onDone)
   if type(quality) ~= "string" or quality == "" then
     quality = "original"
   end
-  M.runHelper({ "download", "--id", assetId, "--dest-dir", M.downloadDir(), "--split", "--quality", quality }, onDone)
+  M.runDownload(assetId, { "download", "--id", assetId, "--dest-dir", M.downloadDir(), "--split", "--quality", quality }, onDone)
 end
 
 -- Downloads (or reuses) the asset and sets it as wallpaper. onDone(ok, err, path).
