@@ -58,6 +58,15 @@ class ImmichError(Exception):
     pass
 
 
+class CancelledError(ImmichError):
+    """The plugin asked to stop (a <progress>.cancel file appeared)."""
+
+
+def check_cancel(progress):
+    if progress and os.path.exists(progress + ".cancel"):
+        raise CancelledError("Download cancelled")
+
+
 class OfflineError(ImmichError):
     """The server can't be reached at all (down, wrong address, no network)."""
 
@@ -671,7 +680,7 @@ def write_progress(path, done, total):
 
 
 def save_stream(resp, dest, progress=None, total_hint=0):
-    tmp = dest + ".part"
+    tmp = f"{dest}.{os.getpid()}.part"  # two downloads of the same file don't share it
     try:
         total = int(resp.headers.get("Content-Length") or 0)
     except ValueError:
@@ -679,14 +688,22 @@ def save_stream(resp, dest, progress=None, total_hint=0):
     total = total or total_hint
     done, last = 0, 0.0
     write_progress(progress, 0, total)
-    with resp, open(tmp, "wb") as fh:
-        while chunk := resp.read(1 << 16):
-            fh.write(chunk)
-            done += len(chunk)
-            now = time.monotonic()
-            if progress and now - last >= 0.25:
-                write_progress(progress, done, total)
-                last = now
+    try:
+        with resp, open(tmp, "wb") as fh:
+            while chunk := resp.read(1 << 16):
+                fh.write(chunk)
+                done += len(chunk)
+                now = time.monotonic()
+                if progress and now - last >= 0.25:
+                    check_cancel(progress)
+                    write_progress(progress, done, total)
+                    last = now
+    except CancelledError:
+        try:
+            os.remove(tmp)
+        except OSError:
+            pass
+        raise
     write_progress(progress, done, max(total, done))
     if os.path.getsize(tmp) == 0:
         os.remove(tmp)
@@ -789,7 +806,9 @@ def cmd_download(args):
 
     original_ext = os.path.splitext(info.get("originalFileName") or "")[1].lower()
     last_error = None
+    progress = getattr(args, "progress", None)
     for kind, path, params in attempts:
+        check_cancel(progress)  # also stops the fallbacks
         try:
             resp = request("GET", path, params=params, raw=True)
         except ImmichError as e:
@@ -806,7 +825,7 @@ def cmd_download(args):
         dest = os.path.join(media_subdir(dest_dir, prefix + ext) if args.split else dest_dir, prefix + ext)
         # Immich's own size of the original, for servers that send no Content-Length
         size_hint = int(((info.get("exifInfo") or {}).get("fileSizeInByte") or 0)) if kind == "original" else 0
-        save_stream(resp, dest, getattr(args, "progress", None), size_hint)
+        save_stream(resp, dest, progress, size_hint)
         if args.keep > 0 and not args.split:
             prune_dir(dest_dir, args.keep, keep_path=dest)
         return {"path": dest, "cached": False, "source": kind}
@@ -2531,6 +2550,191 @@ def crop_options(path, zoom, px, py, screen_w, screen_h):
     return [f"video-zoom={math.log2(zoom):.5f}", f"video-pan-x={pan_x:.5f}", f"video-pan-y={pan_y:.5f}"]
 
 
+# ── Performance mode (video wallpapers) ──────────────────────────────────────
+# normal: as before. smooth: lighter rendering (bilinear scaling, no extra passes),
+# safe hardware decoding, late frames dropped instead of stalling. lowend: smooth,
+# and videos much larger than the screen, above 30 fps or in a codec without common
+# hardware decoding play from a copy made once in the background (scaled to the
+# screen, 30 fps, H.264; VA-API when available) and cached; the original plays until
+# the copy is ready. auto: lowend on machines with 4 CPU threads or fewer (N100 /
+# N150 class), normal otherwise.
+PERF_MODES = ("auto", "normal", "smooth", "lowend")
+SMOOTH_OPTIONS = ["hwdec=auto-safe", "profile=fast", "framedrop=vo"]
+HW_CODECS = {"h264", "hevc", "vp9", "av1"}
+OPTIMIZE_DOWNSCALE = 0.8  # make a copy when the screen needs at most this fraction of the size
+OPTIMIZE_FPS = 30
+
+
+def optimized_dir():
+    return os.path.join(CACHE_DIR, "optimized")  # CACHE_DIR may come from the config
+
+
+def resolve_perf_mode(mode):
+    if mode == "auto" or mode not in PERF_MODES:
+        return "lowend" if (os.cpu_count() or 8) <= 4 else "normal"
+    return mode
+
+
+def video_probe(path):
+    """{codec, fps} of the first video stream ({} when ffprobe fails)."""
+    try:
+        res = subprocess.run(
+            ["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries",
+             "stream=codec_name,avg_frame_rate,r_frame_rate", "-of", "json", path],
+            capture_output=True, text=True, timeout=20, stdin=subprocess.DEVNULL,
+        )
+        stream = (json.loads(res.stdout or "{}").get("streams") or [{}])[0]
+    except (OSError, subprocess.SubprocessError, ValueError):
+        return {}
+
+    def rate(text):
+        try:
+            num, _, den = str(text or "0/1").partition("/")
+            return float(num) / float(den or 1)
+        except (ValueError, ZeroDivisionError):
+            return 0.0
+
+    fps = rate(stream.get("avg_frame_rate")) or rate(stream.get("r_frame_rate"))
+    return {"codec": stream.get("codec_name") or "", "fps": fps}
+
+
+def optimized_target(path, screen_w, screen_h, zoom=1.0):
+    """(dest, width, height) of the optimized copy this video needs on this screen,
+    or None when the original is light enough."""
+    import hashlib
+
+    if live_kind(path) != "video" or screen_w <= 0 or screen_h <= 0:
+        return None
+    vw, vh = video_size(path)
+    if vw <= 0 or vh <= 0:
+        return None
+    probe = video_probe(path)
+    # Enough pixels to cover the screen (and the crop's zoom), never more than the original.
+    scale = min(1.0, max(screen_w / vw, screen_h / vh) * max(1.0, min(5.0, float(zoom or 1))))
+    too_big = scale <= OPTIMIZE_DOWNSCALE
+    too_fast = probe.get("fps", 0) > OPTIMIZE_FPS + 1
+    heavy_codec = probe.get("codec", "h264") not in HW_CODECS
+    if not (too_big or too_fast or heavy_codec):
+        return None
+    w = max(2, int(vw * scale) // 2 * 2)
+    h = max(2, int(vh * scale) // 2 * 2)
+    st = os.stat(path)
+    key = hashlib.sha1(f"{path}|{st.st_size}|{int(st.st_mtime)}".encode()).hexdigest()[:16]
+    return os.path.join(optimized_dir(), f"{key}-{w}x{h}.mp4"), w, h
+
+
+def pid_alive(pid):
+    try:
+        os.kill(int(pid), 0)
+        return True
+    except (OSError, ValueError):
+        return False
+
+
+def optimized_copy(path, screen_w, screen_h, zoom, config):
+    """The file to play in low-end mode: the optimized copy when it is ready, else
+    the original (starting the copy in the background, once)."""
+    target = optimized_target(path, screen_w, screen_h, zoom)
+    if target is None:
+        return path
+    dest, w, h = target
+    if os.path.isfile(dest):
+        try:
+            os.utime(dest)  # in use: kept by the cleanup below
+        except OSError:
+            pass
+        return dest
+    if os.path.exists(dest + ".failed"):
+        return path
+    lock = dest + ".lock"
+    try:
+        with open(lock, encoding="utf-8") as fh:
+            if pid_alive(fh.read().strip()):
+                return path  # being made
+    except OSError:
+        pass
+    os.makedirs(optimized_dir(), exist_ok=True)
+    cmd = [sys.executable, os.path.abspath(__file__), "--config", config, "optimize", "--src", path, "--dest", dest,
+           "--width", str(w), "--height", str(h)]
+    import shutil
+
+    if shutil.which("ionice"):
+        cmd = ["ionice", "-c", "3"] + cmd
+    if shutil.which("nice"):
+        cmd = ["nice", "-n", "15"] + cmd
+    proc = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                            start_new_session=True, close_fds=True)
+    with open(lock, "w", encoding="utf-8") as fh:
+        fh.write(str(proc.pid))
+    return path
+
+
+def prune_optimized(max_age_days=30):
+    """Optimized copies not played for a month (their originals may be gone)."""
+    import time
+
+    try:
+        names = os.listdir(optimized_dir())
+    except OSError:
+        return
+    now = time.time()
+    for name in names:
+        p = os.path.join(optimized_dir(), name)
+        try:
+            if now - os.path.getmtime(p) > max_age_days * 86400:
+                os.remove(p)
+        except OSError:
+            pass
+
+
+def cmd_optimize(args):
+    """Makes the low-end copy of a video (run detached by live-start): scaled to
+    --width x --height, at most 30 fps, H.264 (VA-API when it works, else x264)."""
+    dest = args.dest
+    lock = dest + ".lock"
+    tmp = f"{dest}.{os.getpid()}.part.mp4"
+    log_path = dest + ".log"
+    w, h = args.width, args.height
+    fps = f"fps=fps='min({OPTIMIZE_FPS},source_fps)'"
+    common = ["-map", "0:v:0", "-map", "0:a:0?", "-c:a", "aac", "-b:a", "128k", "-movflags", "+faststart", "-y"]
+    attempts = []
+    if os.path.exists("/dev/dri/renderD128"):
+        attempts.append(["ffmpeg", "-hide_banner", "-v", "error", "-hwaccel", "vaapi", "-hwaccel_device", "/dev/dri/renderD128",
+                         "-hwaccel_output_format", "vaapi", "-i", args.src,
+                         "-vf", f"{fps},scale_vaapi=w={w}:h={h}:format=nv12", "-c:v", "h264_vaapi", "-qp", "23"] + common + [tmp])
+    attempts.append(["ffmpeg", "-hide_banner", "-v", "error", "-i", args.src,
+                     "-vf", f"{fps},scale={w}:{h}:flags=bicubic,format=yuv420p", "-c:v", "libx264", "-preset", "veryfast",
+                     "-crf", "22", "-threads", "2"] + common + [tmp])
+    ok = False
+    try:
+        with open(log_path, "w", encoding="utf-8") as log:
+            for cmd in attempts:
+                res = subprocess.run(cmd, stdin=subprocess.DEVNULL, stdout=log, stderr=log)
+                if res.returncode == 0 and os.path.getsize(tmp) > 0:
+                    os.replace(tmp, dest)
+                    ok = True
+                    break
+                log.write(f"-- failed ({res.returncode}): {' '.join(cmd[:12])} …\n")
+    except OSError:
+        pass
+    finally:
+        for p in (tmp, lock):
+            try:
+                os.remove(p)
+            except OSError:
+                pass
+    if not ok:
+        with open(dest + ".failed", "w", encoding="utf-8") as fh:
+            fh.write("see .log")
+        raise ImmichError("Could not make the optimized copy")
+    try:
+        os.remove(log_path)
+    except OSError:
+        pass
+    prune_optimized()
+    return {"path": dest}
+
+
 def cmd_live_start(args):
     """Play a video / GIF as the wallpaper of one output (replaces what this plugin
     was playing there). Returns at once; mpvpaper keeps running on its own."""
@@ -2544,7 +2748,11 @@ def cmd_live_start(args):
         raise ImmichError(f"File not found: {path}")
     volume = args.volume if args.volume >= 0 else (100 if args.audio else 0)
     volume = max(0, min(100, volume))
-    opts = ["loop", f"title={LIVE_TAG}", "hwdec=auto"]
+    perf = resolve_perf_mode(args.performance)
+    if perf == "lowend":
+        path = optimized_copy(path, args.screen_w, args.screen_h, args.zoom if args.fill == "crop" else 1.0, args.config)
+    opts = ["loop", f"title={LIVE_TAG}"]
+    opts += SMOOTH_OPTIONS if perf in ("smooth", "lowend") else ["hwdec=auto"]
     opts += FILL_OPTIONS.get(args.fill, FILL_OPTIONS["crop"])
     if args.fill == "crop":
         opts += crop_options(path, args.zoom, args.px, args.py, args.screen_w, args.screen_h)
@@ -2759,6 +2967,12 @@ def main():
     ls_.add_argument("--screen-w", type=int, default=0, help="output size in pixels (for the crop)")
     ls_.add_argument("--screen-h", type=int, default=0)
     ls_.add_argument("--pause-hidden", action="store_true")
+    ls_.add_argument("--performance", default="normal", choices=PERF_MODES)
+    op = sub.add_parser("optimize", help="(internal) low-end copy of a video")
+    op.add_argument("--src", required=True)
+    op.add_argument("--dest", required=True)
+    op.add_argument("--width", type=int, required=True)
+    op.add_argument("--height", type=int, required=True)
     lx = sub.add_parser("live-stop")
     lx.add_argument("--monitor", default="")
     lx.add_argument("--all", action="store_true")
@@ -2793,6 +3007,7 @@ def main():
         "upscale": cmd_upscale,
         "delete": cmd_delete,
         "live-start": cmd_live_start,
+        "optimize": cmd_optimize,
         "edit-record": cmd_edit_record,
         "live-stop": cmd_live_stop,
         "live-status": cmd_live_status,
@@ -2823,6 +3038,9 @@ def main():
         result = handlers[args.cmd](args)
     except OfflineError as e:
         emit({"error": str(e), "offline": True})
+        return 1
+    except CancelledError as e:
+        emit({"error": str(e), "cancelled": True})
         return 1
     except ImmichError as e:
         emit({"error": str(e)})

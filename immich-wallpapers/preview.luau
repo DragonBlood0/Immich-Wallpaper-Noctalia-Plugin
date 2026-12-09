@@ -45,8 +45,10 @@ local editing = false
 local videoEditing = false
 local videoVolume = nil -- 0..100, set on first use (saved choice, else the plugin setting)
 local videoFill = nil -- "" = Noctalia's fill mode, else "crop" / "fit" / "stretch" / "center"
+-- (videoFill's companion) this video's performance mode: "" = the plugin setting, else
+-- "normal" / "smooth" / "lowend"; kept with the video's other settings by the service.
+local videoPerf = ""
 local lastVolume = 60 -- restored by unmuting
-local downloadBusy = false -- the Download button is saving this item
 -- Fill-mode crop of a video (same meaning as a photo crop): zoom 1..5, px / py 0..1
 local videoZoom, videoPx, videoPy = 1, 0.5, 0.5
 local videoDrag = nil -- { x, y, px, py } while the video is dragged in the monitor view
@@ -318,21 +320,30 @@ local function recordEdits(names)
   end
 end
 
+-- What the service needs to announce a handed-off download / apply (common.requestDownload).
+local function handoffMeta()
+  return {
+    name = data.name, thumb = data.thumb, kind = data.kind, width = data.width, height = data.height,
+    notify = true, publishApplied = true,
+  }
+end
+
+-- onDone(ok, paths, path); ok = "queued" when the download (and apply) was handed to
+-- the service, which sets the wallpaper when it finishes.
 local function applyWithEdits(onDone)
   local id = data.id
   local targetName = data.target or common.ALL_OUTPUTS
   if data.kind ~= nil then
     -- Video / GIF: no crops; the video editor's volume and fill go to the player.
     local opts = if videoVolume ~= nil
-      then { volume = videoVolume, fill = videoFill, zoom = videoZoom, px = videoPx, py = videoPy }
+      then { volume = videoVolume, fill = videoFill, zoom = videoZoom, px = videoPx, py = videoPy, perf = videoPerf }
       else nil
     if type(data.localPath) == "string" then
       common.setWallpaper(data.localPath, targetName, opts)
       onDone(true, { [targetName] = data.localPath }, data.localPath)
     else
-      common.applyAsset(id, targetName, function(ok, _err, path)
-        onDone(ok, if ok then { [targetName] = path } else nil, path)
-      end, opts)
+      common.applyAsset(id, targetName, nil, opts, handoffMeta())
+      onDone("queued")
     end
     return
   end
@@ -360,9 +371,8 @@ local function applyWithEdits(onDone)
   end
   if not anyEdit then
     recordEdits(names) -- the original: drops earlier edits of these monitors
-    common.applyAsset(id, targetName, function(ok, err, path)
-      onDone(ok, if ok then { [targetName] = path } else nil, path)
-    end)
+    common.applyAsset(id, targetName, nil, nil, handoffMeta())
+    onDone("queued")
     return
   end
 
@@ -373,7 +383,7 @@ local function applyWithEdits(onDone)
   -- Crops start from the downloaded file when previewing one, else the original.
   local getSource = if type(data.localPath) == "string"
     then function(cb) cb({ path = data.localPath }) end
-    else function(cb) common.downloadAsset(id, cb) end
+    else function(cb) common.downloadAsset(id, cb, { name = data.name, thumb = data.thumb, kind = data.kind, notify = true }) end
   getSource(function(dl)
     if dl.error ~= nil then
       noctalia.notifyError(tr("title"), tr("errors.apply_failed", { error = dl.error }))
@@ -432,6 +442,14 @@ local function apply()
   local applied = data
   applyWithEdits(function(ok, paths, path)
     applying = false
+    if ok == "queued" then
+      -- Downloading in the service (notified; it shows in My wallpapers); it sets the
+      -- wallpaper when done, so the preview can go.
+      editing = false
+      stopStream()
+      close()
+      return
+    end
     appliedOk = ok == true
     if ok then
       editing = false
@@ -542,6 +560,7 @@ local function ensureVideoSettings()
   videoZoom = math.clamp(tonumber(saved.zoom) or 1, 1, 5)
   videoPx = math.clamp(tonumber(saved.px) or 0.5, 0, 1)
   videoPy = math.clamp(tonumber(saved.py) or 0.5, 0, 1)
+  videoPerf = if saved.perf == "normal" or saved.perf == "smooth" or saved.perf == "lowend" then saved.perf else ""
   if videoVolume > 0 then
     lastVolume = videoVolume
   end
@@ -1311,7 +1330,31 @@ local function videoToolbars(width)
     }))
   end
   local fillRow = ui.row({ key = "video-fill-bar", width = width, gap = 6, align = "center", paddingH = 2, paddingV = 2 }, fillChildren)
-  return volumeRow, fillRow
+  -- Performance mode of this video (for low-end laptops; see the helper's live-start).
+  local setting = noctalia.getConfig("video_performance")
+  if setting ~= "normal" and setting ~= "smooth" and setting ~= "lowend" then
+    setting = "auto"
+  end
+  local perfChildren = {
+    ui.glyph({ name = "gauge", size = 16, color = "on_surface_variant" }),
+    ui.label({ text = tr("video.perf"), fontSize = 12, color = "on_surface_variant" }),
+  }
+  for _, choice in ipairs({ "", "normal", "smooth", "lowend" }) do
+    table.insert(perfChildren, ui.button({
+      key = `video-perf-{if choice == "" then "default" else choice}`,
+      text = if choice == "" then tr("video.perf_default", { mode = tr(`video.perf_{setting}`) }) else tr(`video.perf_{choice}`),
+      variant = if videoPerf == choice then "secondary" else "ghost",
+      controlSize = "sm",
+      selected = videoPerf == choice,
+      tooltip = tr(`video.perf_{if choice == "" then "default" else choice}_tooltip`),
+      onClick = function()
+        videoPerf = choice
+        render()
+      end,
+    }))
+  end
+  local perfRow = ui.row({ key = "video-perf-bar", width = width, gap = 6, align = "center", paddingH = 2, paddingV = 2 }, perfChildren)
+  return volumeRow, fillRow, perfRow
 end
 
 local function editToolbar(mon, width)
@@ -1728,42 +1771,46 @@ render = function()
       end,
     }))
   end
-  -- Download (library items not on this computer yet): save without applying.
+  -- Download (library items not on this computer yet): save without applying. Runs
+  -- in the service, so several can run at once and they continue after the preview closes.
   if type(data.id) == "string" and type(data.localPath) ~= "string" then
     local done = data.downloaded == true
+    local id = data.id
+    local busy = common.downloadEntry(id) ~= nil
     table.insert(info, ui.button({
       key = "download",
-      text = (function()
-        if downloadBusy then
-          local progress = common.progressText(data.id)
-          if progress ~= nil then
-            return progress -- "12.3 / 50.0 MB"
-          end
-        end
-        return tr(if done then "download.done_short" elseif downloadBusy then "download.busy" else "download.button")
-      end)(),
+      text = if done then tr("download.done_short") elseif busy then (common.progressText(id) or tr("download.busy")) else tr("download.button"),
       glyph = if done then "circle-check" else "download",
       variant = "ghost",
       controlSize = "sm",
-      enabled = not done and not downloadBusy,
+      enabled = not done and not busy,
       tooltip = tr("download.tooltip"),
       onClick = function()
-        downloadBusy = true
-        render()
-        local id = data.id
+        local meta = handoffMeta()
+        meta.publishApplied = nil
+        meta.notifyDone = true
         common.downloadAsset(id, function(res)
-          downloadBusy = false
-          if res.error ~= nil then
-            noctalia.notifyError(tr("title"), tr("download.failed", { error = res.error }))
-          elseif data ~= nil and data.id == id then
+          if res.error == nil and data ~= nil and data.id == id then
+            data = table.clone(data)
             data.downloaded = true
-            noctalia.notify(tr("title"), tr("download.saved", { name = data.name or "", dir = common.downloadDir() }))
-            noctalia.state.set("libraryDownloaded", { id = id, at = os.clock() }) -- the panel marks the tile
           end
           render()
-        end)
+        end, meta)
+        render()
       end,
     }))
+    if busy then
+      table.insert(info, ui.button({
+        key = "download-cancel",
+        glyph = "x",
+        variant = "ghost",
+        controlSize = "sm",
+        tooltip = tr("download.cancel"),
+        onClick = function()
+          common.cancelDownload(id)
+        end,
+      }))
+    end
   end
   table.insert(info, ui.button({
     key = "apply",
@@ -1829,8 +1876,8 @@ render = function()
     end)()))
   elseif videoEditing and data.kind ~= nil then
     local innerW = boxW - 2 * BOX_PAD
-    local volumeRow, fillRow = videoToolbars(innerW)
-    local rows = { volumeRow, fillRow }
+    local volumeRow, fillRow, perfRow = videoToolbars(innerW)
+    local rows = { volumeRow, fillRow, perfRow }
     local cropMon = if inMonitor then mon else fitTarget()
     if shownFillMode() == "crop" and cropMon ~= nil then
       table.insert(rows, videoCropToolbar(cropMon, innerW)) -- move / zoom, like a photo crop

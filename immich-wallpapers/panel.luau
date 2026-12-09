@@ -964,6 +964,7 @@ local function applyResult(item)
   applying[item.id] = true
   render()
   local applyTarget = target
+  local meta = { name = item.name, thumb = item.thumb, kind = item.kind, width = item.width, height = item.height }
   common.applyAsset(item.id, applyTarget, function(ok, _err, path)
     applying[item.id] = nil
     if ok then
@@ -978,7 +979,7 @@ local function applyResult(item)
     if ok and noctalia.getConfig("close_on_apply") == true then
       panel.close()
     end
-  end)
+  end, nil, meta)
 end
 
 -- ── View helpers ────────────────────────────────────────────────────────────
@@ -1054,14 +1055,15 @@ local function downloadItem(item)
   common.downloadAsset(item.id, function(data)
     downloading[item.id] = nil
     if data.error ~= nil then
-      noctalia.notifyError(tr("title"), tr("download.failed", { error = data.error }))
+      if not data.notified and not data.cancelled then
+        noctalia.notifyError(tr("title"), tr("download.failed", { error = data.error }))
+      end
     else
       downloadedIds[item.id] = data.path or true
-      noctalia.notify(tr("title"), tr("download.saved", { name = item.name or "", dir = common.downloadDir() }))
       loadLocal() -- My wallpapers lists it now
     end
     render()
-  end)
+  end, { name = item.name, thumb = item.thumb, kind = item.kind, width = item.width, height = item.height, notifyDone = true })
 end
 
 local function tile(item)
@@ -1111,7 +1113,7 @@ local function tile(item)
 
   local caption
   local captionColor = "on_surface_variant"
-  local progress = if busy or downloading[item.id] then common.progressText(item.id) else nil
+  local progress = common.progressText(item.id) -- also downloads started from the preview
   if progress ~= nil then
     caption = progress -- "12.3 / 50.0 MB" while it downloads
     captionColor = "primary"
@@ -1528,7 +1530,9 @@ local function applyLocal(item)
   common.downloadAsset(item.id, function(data)
     applying[item.id] = nil
     if data.error ~= nil then
-      noctalia.notifyError(tr("title"), tr("errors.apply_failed", { error = data.error }))
+      if not data.notified and not data.cancelled then
+        noctalia.notifyError(tr("title"), tr("errors.apply_failed", { error = data.error }))
+      end
     else
       applyWithCrops(item, data.path, applyTarget)
       loadLocal() -- the original is on disk again
@@ -1713,7 +1717,7 @@ local function localGrid()
   if localError ~= "" then
     return message(localError, "error", "alert-triangle")
   end
-  if #localItems == 0 then
+  if #localItems == 0 and #common.listedDownloads() == 0 then
     return message(tr("downloaded.empty"), "on_surface_variant", "folder-open")
   end
   return mixedGrid(false, false)
@@ -2052,7 +2056,44 @@ mixedGrid = function(onlyStarred, includeSystem)
       end })
     end
   end
-  if #entries == 0 then
+  -- Downloads in progress come first (newest first): thumbnail, progress, cancel.
+  local pending = {}
+  if not onlyStarred then
+    local present = {}
+    for _, e in ipairs(entries) do
+      if e.item.id ~= nil then
+        present[e.item.id] = true
+      end
+    end
+    local function downloadTile(id, entry)
+      local width, height = tileSize()
+      local image = if type(entry.thumb) == "string" and entry.thumb ~= ""
+        then ui.image({ width = width, height = height, path = entry.thumb, fit = "cover", radius = TILE_RADIUS, border = "primary", borderWidth = 1, opacity = 0.5, tooltip = entry.name })
+        else ui.box({ width = width, height = height, radius = TILE_RADIUS, fill = "surface_container", border = "primary", borderWidth = 1, tooltip = entry.name })
+      return ui.column({ key = `dl-pending-{id}`, gap = 4, flexGrow = 1, align = "center" }, {
+        image,
+        ui.row({ gap = 5, align = "center" }, {
+          ui.glyph({ name = "download", size = 13, color = "primary" }),
+          ui.label({ text = common.progressText(id) or tr("download.busy"), fontSize = 11, color = "primary", maxLines = 1 }),
+          ui.button({
+            key = `dl-cancel-{id}`, glyph = "x", glyphSize = 13, width = 22, height = 22, variant = "ghost",
+            tooltip = tr("download.cancel"),
+            onClick = function()
+              common.cancelDownload(id)
+            end,
+          }),
+        }),
+      })
+    end
+    for _, d in ipairs(common.listedDownloads()) do
+      if not present[d.id] then
+        table.insert(pending, { item = { id = d.id }, build = function(_index)
+          return downloadTile(d.id, d.entry)
+        end })
+      end
+    end
+  end
+  if #entries == 0 and #pending == 0 then
     if localLoading or myLoading then
       return message(tr("mine.loading"), "on_surface_variant", "loader-2")
     end
@@ -2068,6 +2109,12 @@ mixedGrid = function(onlyStarred, includeSystem)
     wallSortKeys(entry)
   end
   table.sort(entries, wallpaperLess)
+  if #pending > 0 then
+    for _, e in ipairs(entries) do
+      table.insert(pending, e)
+    end
+    entries = pending
+  end
   local revealIndex = nil
   if revealId ~= nil then
     for i, entry in ipairs(entries) do
@@ -3399,9 +3446,7 @@ end)
 -- marks follow.
 -- A download's progress changed (common.runDownload): tiles show "12.3 / 50.0 MB".
 noctalia.state.watch("downloadProgress", function(_value)
-  if next(downloading) ~= nil or next(applying) ~= nil then
-    render()
-  end
+  render() -- tiles and My wallpapers' download tiles (updates are throttled)
 end)
 
 -- The preview's Download button saved an item: mark its tile, list it in My wallpapers.

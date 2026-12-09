@@ -133,6 +133,10 @@
     "my_wallpapers_dir": {
       "label": "My Wallpapers Folder",
       "description": "Folder shown in the My wallpapers tab (and where Add images copies to); empty uses your Noctalia wallpaper folder"
+    },
+    "video_performance": {
+      "label": "Video Wallpaper Performance",
+      "description": "Default for video wallpapers (each video can have its own in the preview's video editor). Low-end plays a lighter copy (screen size, 30 fps, H.264) made once in the background; Auto uses Low-end on machines with 4 CPU threads or fewer, like the N100 / N150"
     }
   },
   "result_count_hidden": "{count} photos ({hidden} checked and filtered out)",
@@ -367,7 +371,17 @@
     "fill_stretch": "Stretch",
     "fill_stretch_tooltip": "Stretch to the screen's shape (distorts)",
     "fill_center": "Center",
-    "fill_center_tooltip": "Actual size, centred (no scaling)"
+    "fill_center_tooltip": "Actual size, centred (no scaling)",
+    "perf": "Performance",
+    "perf_default": "Default ({mode})",
+    "perf_default_tooltip": "Use the plugin setting (Video Wallpaper Performance)",
+    "perf_auto": "Auto",
+    "perf_normal": "Normal",
+    "perf_normal_tooltip": "Full quality: the original file, best scaling",
+    "perf_smooth": "Smooth",
+    "perf_smooth_tooltip": "Lighter rendering and safe hardware decoding; late frames are dropped instead of stalling",
+    "perf_lowend": "Low-end",
+    "perf_lowend_tooltip": "Smooth, plus a lighter copy for 4K, high frame rate or unusual codecs (screen size, 30 fps, H.264), made once in the background. The original plays until it is ready"
   },
   "download": {
     "button": "Download",
@@ -376,7 +390,12 @@
     "done": "Downloaded (in My wallpapers)",
     "done_short": "Downloaded",
     "saved": "Saved {name} to {dir}",
-    "failed": "Download failed: {error}"
+    "failed": "Download failed: {error}",
+    "started": "Downloading {name}… It shows in My wallpapers.",
+    "started_apply": "Downloading {name}… It is set as wallpaper when the download finishes.",
+    "cancelled": "Cancelled the download of {name}",
+    "cancel": "Cancel download",
+    "this_file": "the file"
   },
   "update": {
     "reloading": "Finishing the update to {version}: reloading the plugin…",

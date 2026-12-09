@@ -146,6 +146,7 @@ if LIVE_FILE ~= nil and noctalia.fileExists(LIVE_FILE) then
           zoom = tonumber(entry.zoom),
           px = tonumber(entry.px),
           py = tonumber(entry.py),
+          perf = entry.perf,
         }
       end
     end
@@ -177,6 +178,7 @@ local function publishLive()
       zoom = entry.zoom,
       px = entry.px,
       py = entry.py,
+      perf = entry.perf,
     }
   end
   noctalia.state.set("live", copy)
@@ -218,6 +220,27 @@ local function startPlayer(output, entry, onStarted, onFailed)
   end
   if noctalia.getConfig("live_pause_hidden") ~= false then
     table.insert(args, "--pause-hidden")
+  end
+  -- Performance mode: this video's own choice, else the setting (see the helper).
+  local perf = entry.perf
+  if type(perf) ~= "string" or perf == "" then
+    perf = noctalia.getConfig("video_performance")
+  end
+  if perf ~= "normal" and perf ~= "smooth" and perf ~= "lowend" then
+    perf = "auto"
+  end
+  table.insert(args, "--performance")
+  table.insert(args, perf)
+  if not table.find(args, "--screen-w") then
+    for _, o in ipairs(common.outputs()) do
+      if o.name == output then
+        local w, h = common.outputPixelSize(o) -- low-end copies are made for this size
+        table.insert(args, "--screen-w")
+        table.insert(args, tostring(w))
+        table.insert(args, "--screen-h")
+        table.insert(args, tostring(h))
+      end
+    end
   end
   common.runHelper(args, function(data)
     if data.error ~= nil then
@@ -314,6 +337,7 @@ local function runNextLive(output)
       zoom = chosen.zoom,
       px = chosen.px,
       py = chosen.py,
+      perf = chosen.perf,
     }
     graceUntil[output] = os.time() + 5
     startPlayer(output, entry, function()
@@ -344,8 +368,9 @@ end
 -- video), or nil to use what was saved for it before.
 local function applyLive(path, targets, opts)
   local key = prefsKey(path)
-  if type(opts) == "table" and (opts.volume ~= nil or opts.fill ~= nil) then
+  if type(opts) == "table" and (opts.volume ~= nil or opts.fill ~= nil or opts.perf ~= nil) then
     prefs[key] = {
+      perf = if opts.perf == "" then nil else opts.perf, -- this video's performance mode (nil = the setting)
       volume = tonumber(opts.volume),
       fill = opts.fill,
       zoom = tonumber(opts.zoom),
@@ -384,8 +409,93 @@ noctalia.state.watch("liveRequest", function(request)
     zoom = request.zoom,
     px = request.px,
     py = request.py,
+    perf = request.perf,
   })
 end)
+
+-- ── Downloads ────────────────────────────────────────────────────────────────
+-- Downloads and applies requested by the panel / preview (common.requestDownload).
+-- The service runs them because it outlives both: a download keeps going, and Apply
+-- still happens, after they close. Several run at once; each can be cancelled
+-- (common.cancelDownload).
+local downloadsStarted = {}
+
+local function publishDownloadResult(seq, data)
+  local all = noctalia.state.get("downloadResults")
+  local now = noctalia.nowMs()
+  local updated = {}
+  if type(all) == "table" then
+    for key, value in pairs(all) do
+      if type(value) == "table" and now - (value.at or 0) < 120000 then
+        updated[key] = value
+      end
+    end
+  end
+  updated[seq] = { data = data, at = now }
+  noctalia.state.set("downloadResults", updated)
+end
+
+local function startDownload(req)
+  local meta = if type(req.meta) == "table" then req.meta else {}
+  local name = if type(meta.name) == "string" and meta.name ~= "" then meta.name else common.tr("download.this_file")
+  local applying = req.target ~= nil
+  if req.notify then
+    noctalia.notify(common.tr("title"), common.tr(if applying then "download.started_apply" else "download.started", { name = name }))
+  end
+  local listedMeta = { name = meta.name, thumb = meta.thumb, kind = meta.kind, listed = true }
+  common.runDownload(req.id, common.downloadArgs(req.id), function(result)
+    local data = table.clone(result)
+    if data.cancelled then
+      noctalia.notify(common.tr("title"), common.tr("download.cancelled", { name = name }))
+      data.notified = true
+    elseif data.error ~= nil then
+      noctalia.notifyError(common.tr("title"), common.tr(if applying then "errors.apply_failed" else "download.failed", { error = data.error }))
+      data.notified = true
+    else
+      if applying then
+        if common.liveKind(data.path) ~= nil then
+          local targets = {}
+          if req.target == common.ALL_OUTPUTS then
+            for _, output in ipairs(common.outputs()) do
+              table.insert(targets, output.name)
+            end
+          else
+            targets = { req.target }
+          end
+          local opts = if type(req.liveOpts) == "table" then req.liveOpts else {}
+          applyLive(data.path, targets, { volume = opts.volume, fill = opts.fill, zoom = opts.zoom, px = opts.px, py = opts.py, perf = opts.perf })
+        else
+          common.setWallpaper(data.path, req.target)
+        end
+        if req.publishApplied then
+          noctalia.state.set("previewApplied", {
+            id = req.id, target = req.target, path = data.path, name = meta.name, thumb = meta.thumb,
+            width = meta.width, height = meta.height, at = noctalia.nowMs(),
+          })
+        end
+      elseif req.notifyDone then
+        noctalia.notify(common.tr("title"), common.tr("download.saved", { name = name, dir = common.downloadDir() }))
+      end
+      noctalia.state.set("libraryDownloaded", { id = req.id, path = data.path, at = noctalia.nowMs() })
+    end
+    publishDownloadResult(req.seq, data)
+  end, listedMeta)
+end
+
+local function onDownloadRequests(list)
+  if type(list) ~= "table" or #list == 0 then
+    return
+  end
+  noctalia.state.set("downloadRequests", {})
+  for _, req in ipairs(list) do
+    if type(req) == "table" and type(req.id) == "string" and req.seq ~= nil and not downloadsStarted[req.seq] then
+      downloadsStarted[req.seq] = true
+      startDownload(req)
+    end
+  end
+end
+noctalia.state.watch("downloadRequests", onDownloadRequests)
+onDownloadRequests(noctalia.state.get("downloadRequests")) -- queued while this script reloaded
 
 function onOutputsChanged()
   reconcileLive(true)

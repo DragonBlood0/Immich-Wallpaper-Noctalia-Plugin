@@ -307,9 +307,13 @@ end
 -- ── Downloads ────────────────────────────────────────────────────────────────
 -- Downloads run detached, so a large original or video is not cut off by a timeout;
 -- a stalled connection still fails (the helper's socket timeout). While one runs,
--- shared state "downloadProgress" holds { [assetId] = { done, total, at } } (bytes;
--- at = nowMs of the last update), which the panel and the preview show.
+-- shared state "downloadProgress" holds { [assetId] = entry } with entry =
+-- { done, total (bytes), at (nowMs of the last check), started, progress (the
+-- helper's progress file; <progress>.cancel stops it), name, thumb, kind, listed }.
+-- `listed` downloads (into the download folder) show in My wallpapers; the preview's
+-- full-size cache does not.
 local DOWNLOAD_POLL_MS = 300 -- fast enough to show a few steps even for a short download
+local PUBLISH_MS = 450 -- progress updates are shared at most this often (each one re-renders)
 local PROGRESS_STALE_MS = 5000 -- an entry not updated for this long is from a dropped job
 
 local function publishProgress(assetId, entry)
@@ -319,7 +323,8 @@ local function publishProgress(assetId, entry)
   noctalia.state.set("downloadProgress", updated)
 end
 
-function M.runDownload(assetId, args, onDone)
+-- meta: { name, thumb, kind, listed } for the shared entry.
+function M.runDownload(assetId, args, onDone, meta)
   local dataDir = noctalia.pluginDataDir()
   local progressPath = if dataDir ~= nil then `{dataDir}/download-{noctalia.nowMs()}-{math.random(100000)}.progress` else nil
   local argv = table.clone(args)
@@ -327,25 +332,70 @@ function M.runDownload(assetId, args, onDone)
     table.insert(argv, "--progress")
     table.insert(argv, progressPath)
   end
-  local lastDone = -1
+  meta = if type(meta) == "table" then meta else {}
+  local entry = {
+    done = 0, total = 0, at = noctalia.nowMs(), started = noctalia.nowMs(), progress = progressPath,
+    name = meta.name, thumb = meta.thumb, kind = meta.kind, listed = meta.listed == true,
+  }
+  publishProgress(assetId, entry)
+  local lastPublish = 0
   M.runHelperDetached(argv, function(data)
     if progressPath ~= nil then
-      noctalia.runAsync({ "rm", "-f", progressPath }, function(_res) end, 5000)
+      noctalia.runAsync({ "rm", "-f", progressPath, progressPath .. ".cancel" }, function(_res) end, 5000)
     end
-    if lastDone >= 0 then
-      publishProgress(assetId, nil)
-    end
+    publishProgress(assetId, nil)
     onDone(data)
   end, DOWNLOAD_POLL_MS, function()
-    if progressPath == nil or not noctalia.fileExists(progressPath) then
-      return
+    local now = noctalia.nowMs()
+    entry = table.clone(entry)
+    entry.at = now -- still running
+    if progressPath ~= nil and noctalia.fileExists(progressPath) then
+      local p = noctalia.json.decode(noctalia.readFile(progressPath) or "")
+      if type(p) == "table" and type(p.done) == "number" then
+        entry.done, entry.total = p.done, tonumber(p.total) or 0
+      end
     end
-    local p = noctalia.json.decode(noctalia.readFile(progressPath) or "")
-    if type(p) == "table" and type(p.done) == "number" then
-      lastDone = p.done
-      publishProgress(assetId, { done = p.done, total = tonumber(p.total) or 0, at = noctalia.nowMs() })
+    if now - lastPublish >= PUBLISH_MS then
+      lastPublish = now
+      publishProgress(assetId, entry)
     end
   end)
+end
+
+-- The running download of an asset (see above), or nil.
+function M.downloadEntry(assetId)
+  local all = noctalia.state.get("downloadProgress")
+  local entry = if type(all) == "table" and assetId ~= nil then all[assetId] else nil
+  if type(entry) ~= "table" or noctalia.nowMs() - (entry.at or 0) > PROGRESS_STALE_MS then
+    return nil
+  end
+  return entry
+end
+
+-- Running downloads into the download folder, newest first: { { id, entry } }.
+function M.listedDownloads()
+  local list = {}
+  local all = noctalia.state.get("downloadProgress")
+  if type(all) == "table" then
+    for id, _ in pairs(all) do
+      local entry = M.downloadEntry(id)
+      if entry ~= nil and entry.listed then
+        table.insert(list, { id = id, entry = entry })
+      end
+    end
+  end
+  table.sort(list, function(a, b)
+    return (a.entry.started or 0) > (b.entry.started or 0)
+  end)
+  return list
+end
+
+-- Stops a running download (the helper checks for the .cancel file).
+function M.cancelDownload(assetId)
+  local entry = M.downloadEntry(assetId)
+  if entry ~= nil and type(entry.progress) == "string" then
+    noctalia.writeFile(entry.progress .. ".cancel", "1")
+  end
 end
 
 local function megabytes(bytes)
@@ -358,9 +408,8 @@ end
 -- "12.3 / 50.0 MB" (or "12.3 MB" when the size is unknown) while the asset is
 -- downloading; nil otherwise.
 function M.progressText(assetId)
-  local all = noctalia.state.get("downloadProgress")
-  local p = if type(all) == "table" then all[assetId] else nil
-  if type(p) ~= "table" or noctalia.nowMs() - (p.at or 0) > PROGRESS_STALE_MS then
+  local p = M.downloadEntry(assetId)
+  if p == nil then
     return nil
   end
   if (p.total or 0) > 0 then
@@ -370,6 +419,74 @@ function M.progressText(assetId)
     return `{done} / {total}`
   end
   return megabytes(p.done)
+end
+
+-- Arguments for the helper to save an asset into the download folder.
+function M.downloadArgs(assetId)
+  local quality = noctalia.getConfig("quality")
+  if type(quality) ~= "string" or quality == "" then
+    quality = "original"
+  end
+  return { "download", "--id", assetId, "--dest-dir", M.downloadDir(), "--split", "--quality", quality }
+end
+
+-- Downloads into the download folder go through the service (it outlives the panel
+-- and the preview, so a download keeps going, and Apply still happens, after they
+-- close): requests are queued in shared state "downloadRequests", answers come back
+-- in "downloadResults" ({ [seq] = { data, at } }). Without a running service of this
+-- version, the download runs here.
+local downloadCallbacks = {}
+local watchingResults = false
+local requestSeq = 0
+
+local function onResults(results)
+  if type(results) ~= "table" then
+    return
+  end
+  for seq, cb in pairs(downloadCallbacks) do
+    local r = results[seq]
+    if type(r) == "table" then
+      downloadCallbacks[seq] = nil
+      cb(if type(r.data) == "table" then r.data else { error = tr("errors.helper_output") })
+    end
+  end
+end
+
+-- request: { id, target (nil = only download), liveOpts, meta = { name, thumb, kind,
+-- width, height }, notify (start notification), notifyDone ("saved" notification),
+-- publishApplied (announce like the preview's apply) }. onDone(data): { path } or
+-- { error, cancelled?, notified? }.
+function M.requestDownload(request, onDone)
+  local running = noctalia.state.get("serviceVersion")
+  if running == nil or running ~= M.pluginVersion() then
+    -- No service (or an outdated one): download here, as before.
+    local meta = table.clone(request.meta or {})
+    meta.listed = true
+    M.runDownload(request.id, M.downloadArgs(request.id), function(data)
+      if data.error == nil and request.target ~= nil then
+        M.setWallpaper(data.path, request.target, request.liveOpts)
+      end
+      if onDone then
+        onDone(data)
+      end
+    end, meta)
+    return
+  end
+  requestSeq += 1
+  local seq = `{noctalia.nowMs()}-{math.random(1000000)}-{requestSeq}`
+  if onDone then
+    downloadCallbacks[seq] = onDone
+    if not watchingResults then
+      watchingResults = true
+      noctalia.state.watch("downloadResults", onResults)
+    end
+  end
+  local queued = noctalia.state.get("downloadRequests")
+  local list = if type(queued) == "table" then table.clone(queued) else {}
+  local entry = table.clone(request)
+  entry.seq = seq
+  table.insert(list, entry)
+  noctalia.state.set("downloadRequests", list)
 end
 
 -- This plugin's version, read once from the installed plugin.toml (so it always
@@ -581,6 +698,7 @@ function M.setWallpaper(path, target, liveOpts)
       zoom = opts.zoom,
       px = opts.px,
       py = opts.py,
+      perf = opts.perf,
       seq = `{os.time()}-{os.clock()}-{liveSeq}`,
     })
     return
@@ -593,26 +711,33 @@ function M.setWallpaper(path, target, liveOpts)
 end
 
 -- Downloads (or reuses) the asset into the wallpaper folder. onDone(data) gets the
--- helper result ({ path } or { error }).
-function M.downloadAsset(assetId, onDone)
-  local quality = noctalia.getConfig("quality")
-  if type(quality) ~= "string" or quality == "" then
-    quality = "original"
-  end
-  M.runDownload(assetId, { "download", "--id", assetId, "--dest-dir", M.downloadDir(), "--split", "--quality", quality }, onDone)
+-- helper result ({ path } or { error, cancelled?, notified? }). meta: { name, thumb,
+-- kind, width, height, notify (announce the start), notifyDone (announce "saved") }.
+function M.downloadAsset(assetId, onDone, meta)
+  meta = if type(meta) == "table" then meta else {}
+  M.requestDownload({
+    id = assetId, meta = meta, notify = meta.notify == true, notifyDone = meta.notifyDone == true,
+  }, onDone)
 end
 
 -- Downloads (or reuses) the asset and sets it as wallpaper. onDone(ok, err, path).
-function M.applyAsset(assetId, target, onDone, liveOpts)
-  M.downloadAsset(assetId, function(data)
+-- meta as for downloadAsset, plus publishApplied (the service announces the result
+-- like the preview's apply, for when the preview has closed meanwhile).
+function M.applyAsset(assetId, target, onDone, liveOpts, meta)
+  meta = if type(meta) == "table" then meta else {}
+  M.requestDownload({
+    id = assetId, target = target or M.ALL_OUTPUTS, liveOpts = liveOpts, meta = meta,
+    notify = meta.notify == true, publishApplied = meta.publishApplied == true,
+  }, function(data)
     if data.error ~= nil then
-      noctalia.notifyError(tr("title"), tr("errors.apply_failed", { error = data.error }))
+      if not data.notified and not data.cancelled then
+        noctalia.notifyError(tr("title"), tr("errors.apply_failed", { error = data.error }))
+      end
       if onDone then
         onDone(false, data.error)
       end
       return
     end
-    M.setWallpaper(data.path, target, liveOpts)
     if onDone then
       onDone(true, nil, data.path)
     end

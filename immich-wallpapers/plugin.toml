@@ -1,6 +1,6 @@
 id = "ryuo/immich-wallpapers"
 name = "Immich Wallpapers"
-version = "1.30.0"
+version = "1.31.0"
 plugin_api = 47
 author = "ryuo"
 license = "MIT"
@@ -116,6 +116,19 @@ type = "bool"
 label_key = "settings.live_pause_hidden.label"
 description_key = "settings.live_pause_hidden.description"
 default = true
+
+[[setting]]
+key = "video_performance"
+type = "select"
+label_key = "settings.video_performance.label"
+description_key = "settings.video_performance.description"
+default = "auto"
+options = [
+  { value = "auto", label_key = "video.perf_auto" },
+  { value = "normal", label_key = "video.perf_normal" },
+  { value = "smooth", label_key = "video.perf_smooth" },
+  { value = "lowend", label_key = "video.perf_lowend" },
+]
 
 # Search-and-apply browser. Open it with:
 #   noctalia msg panel-toggle ryuo/immich-wallpapers:browser

@@ -1,5 +1,21 @@
 # Changelog
 
+## 1.31.0
+
+### Added
+- **Background downloads with cancel**: downloads now run in the plugin's service, so several can run at once and
+  they continue after the panel or preview closes. **Download** and **Set as wallpaper** in the preview (also while
+  editing) show a "Downloading…" notification; Set as wallpaper closes the preview at once and sets the wallpaper
+  when the download finishes.
+- Running downloads appear **first in My wallpapers** with their thumbnail, progress (e.g. 12.3 / 147.6 MB) and a
+  **×** to cancel; the preview's Download button has a cancel button too. Cancelling leaves no partial file.
+- **Performance mode for video wallpapers** (low-end laptops such as the Intel N150), **per video** in the video
+  editor's new **Performance** row and as a default in the settings (**Video Wallpaper Performance**):
+  *Normal*, *Smooth* (lighter rendering, safe hardware decoding, drops late frames instead of stalling) or
+  *Low-end* (Smooth, plus a lighter copy of 4K / high-frame-rate / unusual-codec videos: screen size, 30 fps,
+  H.264, made once in the background with VA-API when available). The default, *Auto*, uses Low-end on machines
+  with 4 CPU threads or fewer and Normal otherwise.
+
 ## 1.30.0
 
 ### Added
