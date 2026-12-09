@@ -147,6 +147,7 @@ if LIVE_FILE ~= nil and noctalia.fileExists(LIVE_FILE) then
           px = tonumber(entry.px),
           py = tonumber(entry.py),
           perf = entry.perf,
+          fps30 = entry.fps30,
         }
       end
     end
@@ -179,6 +180,7 @@ local function publishLive()
       px = entry.px,
       py = entry.py,
       perf = entry.perf,
+      fps30 = entry.fps30,
     }
   end
   noctalia.state.set("live", copy)
@@ -226,11 +228,19 @@ local function startPlayer(output, entry, onStarted, onFailed)
   if type(perf) ~= "string" or perf == "" then
     perf = noctalia.getConfig("video_performance")
   end
-  if perf ~= "normal" and perf ~= "smooth" and perf ~= "lowend" then
-    perf = "auto"
+  if perf ~= "smooth" and perf ~= "lowend" then
+    perf = "normal"
   end
   table.insert(args, "--performance")
   table.insert(args, perf)
+  -- Limit to 30 fps: this video's own choice, else the setting.
+  local fps30 = entry.fps30
+  if type(fps30) ~= "boolean" then
+    fps30 = noctalia.getConfig("video_limit_fps") == true
+  end
+  if fps30 then
+    table.insert(args, "--fps30")
+  end
   if not table.find(args, "--screen-w") then
     for _, o in ipairs(common.outputs()) do
       if o.name == output then
@@ -338,6 +348,7 @@ local function runNextLive(output)
       px = chosen.px,
       py = chosen.py,
       perf = chosen.perf,
+      fps30 = chosen.fps30,
     }
     graceUntil[output] = os.time() + 5
     startPlayer(output, entry, function()
@@ -368,9 +379,10 @@ end
 -- video), or nil to use what was saved for it before.
 local function applyLive(path, targets, opts)
   local key = prefsKey(path)
-  if type(opts) == "table" and (opts.volume ~= nil or opts.fill ~= nil or opts.perf ~= nil) then
+  if type(opts) == "table" and (opts.volume ~= nil or opts.fill ~= nil or opts.perf ~= nil or opts.fps30 ~= nil) then
     prefs[key] = {
       perf = if opts.perf == "" then nil else opts.perf, -- this video's performance mode (nil = the setting)
+      fps30 = if type(opts.fps30) == "boolean" then opts.fps30 else nil, -- nil = the setting
       volume = tonumber(opts.volume),
       fill = opts.fill,
       zoom = tonumber(opts.zoom),
@@ -410,6 +422,7 @@ noctalia.state.watch("liveRequest", function(request)
     px = request.px,
     py = request.py,
     perf = request.perf,
+    fps30 = request.fps30,
   })
 end)
 
@@ -463,7 +476,7 @@ local function startDownload(req)
             targets = { req.target }
           end
           local opts = if type(req.liveOpts) == "table" then req.liveOpts else {}
-          applyLive(data.path, targets, { volume = opts.volume, fill = opts.fill, zoom = opts.zoom, px = opts.px, py = opts.py, perf = opts.perf })
+          applyLive(data.path, targets, { volume = opts.volume, fill = opts.fill, zoom = opts.zoom, px = opts.px, py = opts.py, perf = opts.perf, fps30 = opts.fps30 })
         else
           common.setWallpaper(data.path, req.target)
         end

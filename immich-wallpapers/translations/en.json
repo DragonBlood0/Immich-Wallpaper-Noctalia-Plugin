@@ -136,7 +136,11 @@
     },
     "video_performance": {
       "label": "Video Wallpaper Performance",
-      "description": "Default for video wallpapers (each video can have its own in the preview's video editor). Low-end plays a lighter copy (screen size, 30 fps, H.264) made once in the background; Auto uses Low-end on machines with 4 CPU threads or fewer, like the N100 / N150"
+      "description": "Default for video wallpapers (each video can have its own in the preview's video editor). Smooth: lighter rendering. Low-end: Smooth, plus a lighter copy (screen size, H.264, same frame rate) of 4K or unusual-codec videos, made once in the background"
+    },
+    "video_limit_fps": {
+      "label": "Limit Video Wallpapers to 30 fps",
+      "description": "Play videos above 30 fps from a 30 fps copy made once in the background (each video can override this in the video editor). Off by default"
     }
   },
   "result_count_hidden": "{count} photos ({hidden} checked and filtered out)",
@@ -375,13 +379,14 @@
     "perf": "Performance",
     "perf_default": "Default ({mode})",
     "perf_default_tooltip": "Use the plugin setting (Video Wallpaper Performance)",
-    "perf_auto": "Auto",
     "perf_normal": "Normal",
     "perf_normal_tooltip": "Full quality: the original file, best scaling",
     "perf_smooth": "Smooth",
     "perf_smooth_tooltip": "Lighter rendering and safe hardware decoding; late frames are dropped instead of stalling",
     "perf_lowend": "Low-end",
-    "perf_lowend_tooltip": "Smooth, plus a lighter copy for 4K, high frame rate or unusual codecs (screen size, 30 fps, H.264), made once in the background. The original plays until it is ready"
+    "perf_lowend_tooltip": "Smooth, plus a lighter copy for 4K or unusual codecs (screen size, H.264, same frame rate), made once in the background. The original plays until it is ready",
+    "fps30": "Limit to 30 fps",
+    "fps30_tooltip": "Play this video from a 30 fps copy if it is faster (made once in the background). Less work for slow machines, but less fluid motion"
   },
   "download": {
     "button": "Download",

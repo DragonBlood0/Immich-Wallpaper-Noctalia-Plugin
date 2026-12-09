@@ -48,6 +48,7 @@ local videoFill = nil -- "" = Noctalia's fill mode, else "crop" / "fit" / "stret
 -- (videoFill's companion) this video's performance mode: "" = the plugin setting, else
 -- "normal" / "smooth" / "lowend"; kept with the video's other settings by the service.
 local videoPerf = ""
+local videoFps30 = nil -- Limit to 30 fps: nil = the plugin setting, else this video's choice
 local lastVolume = 60 -- restored by unmuting
 -- Fill-mode crop of a video (same meaning as a photo crop): zoom 1..5, px / py 0..1
 local videoZoom, videoPx, videoPy = 1, 0.5, 0.5
@@ -336,7 +337,7 @@ local function applyWithEdits(onDone)
   if data.kind ~= nil then
     -- Video / GIF: no crops; the video editor's volume and fill go to the player.
     local opts = if videoVolume ~= nil
-      then { volume = videoVolume, fill = videoFill, zoom = videoZoom, px = videoPx, py = videoPy, perf = videoPerf }
+      then { volume = videoVolume, fill = videoFill, zoom = videoZoom, px = videoPx, py = videoPy, perf = videoPerf, fps30 = videoFps30 }
       else nil
     if type(data.localPath) == "string" then
       common.setWallpaper(data.localPath, targetName, opts)
@@ -561,6 +562,7 @@ local function ensureVideoSettings()
   videoPx = math.clamp(tonumber(saved.px) or 0.5, 0, 1)
   videoPy = math.clamp(tonumber(saved.py) or 0.5, 0, 1)
   videoPerf = if saved.perf == "normal" or saved.perf == "smooth" or saved.perf == "lowend" then saved.perf else ""
+  videoFps30 = if type(saved.fps30) == "boolean" then saved.fps30 else nil
   if videoVolume > 0 then
     lastVolume = videoVolume
   end
@@ -1332,8 +1334,8 @@ local function videoToolbars(width)
   local fillRow = ui.row({ key = "video-fill-bar", width = width, gap = 6, align = "center", paddingH = 2, paddingV = 2 }, fillChildren)
   -- Performance mode of this video (for low-end laptops; see the helper's live-start).
   local setting = noctalia.getConfig("video_performance")
-  if setting ~= "normal" and setting ~= "smooth" and setting ~= "lowend" then
-    setting = "auto"
+  if setting ~= "smooth" and setting ~= "lowend" then
+    setting = "normal"
   end
   local perfChildren = {
     ui.glyph({ name = "gauge", size = 16, color = "on_surface_variant" }),
@@ -1353,6 +1355,21 @@ local function videoToolbars(width)
       end,
     }))
   end
+  local fps30 = if videoFps30 ~= nil then videoFps30 else noctalia.getConfig("video_limit_fps") == true
+  table.insert(perfChildren, ui.spacer({ flexGrow = 1 }))
+  table.insert(perfChildren, ui.button({
+    key = "video-fps30",
+    text = tr("video.fps30"),
+    glyph = if fps30 then "circle-check" else "circle",
+    variant = if fps30 then "secondary" else "ghost",
+    controlSize = "sm",
+    selected = fps30,
+    tooltip = tr("video.fps30_tooltip"),
+    onClick = function()
+      videoFps30 = not fps30
+      render()
+    end,
+  }))
   local perfRow = ui.row({ key = "video-perf-bar", width = width, gap = 6, align = "center", paddingH = 2, paddingV = 2 }, perfChildren)
   return volumeRow, fillRow, perfRow
 end

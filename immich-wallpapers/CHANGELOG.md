@@ -1,5 +1,19 @@
 # Changelog
 
+## 1.31.1
+
+### Changed
+- Video performance mode: **Normal** is now the default, and the *Auto* choice is gone (it picked Low-end on
+  4-thread machines such as the Intel N150, where playback got choppier). If you had Auto, you get Normal.
+- **Low-end no longer lowers the frame rate**: its lighter copy (for 4K or unusual codecs) is scaled to the screen
+  and converted to H.264 but keeps the video's own frame rate. Copies made by 1.31.0 (always 30 fps) are deleted
+  and remade as needed.
+
+### Added
+- **Limit to 30 fps** toggle, separate from the performance mode: in each video's editor (Performance row) and as
+  the **Limit Video Wallpapers to 30 fps** setting (off by default). A video above 30 fps then plays from a 30 fps
+  copy made once in the background.
+
 ## 1.31.0
 
 ### Added

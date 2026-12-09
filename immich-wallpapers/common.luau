@@ -699,6 +699,7 @@ function M.setWallpaper(path, target, liveOpts)
       px = opts.px,
       py = opts.py,
       perf = opts.perf,
+      fps30 = opts.fps30,
       seq = `{os.time()}-{os.clock()}-{liveSeq}`,
     })
     return

@@ -15,6 +15,7 @@ import base64
 import colorsys
 import json
 import os
+import re
 import ssl
 import subprocess
 import sys
@@ -2551,18 +2552,20 @@ def crop_options(path, zoom, px, py, screen_w, screen_h):
 
 
 # ── Performance mode (video wallpapers) ──────────────────────────────────────
-# normal: as before. smooth: lighter rendering (bilinear scaling, no extra passes),
-# safe hardware decoding, late frames dropped instead of stalling. lowend: smooth,
-# and videos much larger than the screen, above 30 fps or in a codec without common
-# hardware decoding play from a copy made once in the background (scaled to the
-# screen, 30 fps, H.264; VA-API when available) and cached; the original plays until
-# the copy is ready. auto: lowend on machines with 4 CPU threads or fewer (N100 /
-# N150 class), normal otherwise.
-PERF_MODES = ("auto", "normal", "smooth", "lowend")
+# normal (default): the original file, mpv's defaults. smooth: lighter rendering
+# (bilinear scaling, no extra passes), safe hardware decoding, late frames dropped
+# instead of stalling. lowend: smooth, and videos much larger than the screen or in a
+# codec without common hardware decoding play from a copy made once in the background
+# (scaled to the screen, H.264, same frame rate; VA-API when available) and cached; the
+# original plays until the copy is ready.
+# Separately, --fps30 ("Limit to 30 fps") plays videos above 30 fps from a 30 fps copy.
+PERF_MODES = ("normal", "smooth", "lowend")
 SMOOTH_OPTIONS = ["hwdec=auto-safe", "profile=fast", "framedrop=vo"]
 HW_CODECS = {"h264", "hevc", "vp9", "av1"}
 OPTIMIZE_DOWNSCALE = 0.8  # make a copy when the screen needs at most this fraction of the size
-OPTIMIZE_FPS = 30
+FPS_LIMIT = 30
+# 1.31.0's copies (always 30 fps, no frame-rate tag in the name): never reused.
+OLD_COPY_RE = re.compile(r"^[0-9a-f]{16}-\d+x\d+\.mp4(\.log|\.failed)?$")
 
 
 def optimized_dir():
@@ -2570,9 +2573,7 @@ def optimized_dir():
 
 
 def resolve_perf_mode(mode):
-    if mode == "auto" or mode not in PERF_MODES:
-        return "lowend" if (os.cpu_count() or 8) <= 4 else "normal"
-    return mode
+    return mode if mode in PERF_MODES else "normal"  # also 1.31.0's "auto"
 
 
 def video_probe(path):
@@ -2598,29 +2599,35 @@ def video_probe(path):
     return {"codec": stream.get("codec_name") or "", "fps": fps}
 
 
-def optimized_target(path, screen_w, screen_h, zoom=1.0):
-    """(dest, width, height) of the optimized copy this video needs on this screen,
-    or None when the original is light enough."""
+def optimized_target(path, screen_w, screen_h, zoom=1.0, shrink=True, fps30=False):
+    """(dest, width, height, fps30) of the copy this video needs, or None when the
+    original is fine. shrink (low-end): smaller than the screen needs / heavy codec;
+    fps30: above 30 fps."""
     import hashlib
 
-    if live_kind(path) != "video" or screen_w <= 0 or screen_h <= 0:
+    if live_kind(path) != "video" or (shrink and (screen_w <= 0 or screen_h <= 0)):
         return None
     vw, vh = video_size(path)
     if vw <= 0 or vh <= 0:
         return None
     probe = video_probe(path)
     # Enough pixels to cover the screen (and the crop's zoom), never more than the original.
-    scale = min(1.0, max(screen_w / vw, screen_h / vh) * max(1.0, min(5.0, float(zoom or 1))))
-    too_big = scale <= OPTIMIZE_DOWNSCALE
-    too_fast = probe.get("fps", 0) > OPTIMIZE_FPS + 1
-    heavy_codec = probe.get("codec", "h264") not in HW_CODECS
-    if not (too_big or too_fast or heavy_codec):
+    scale = 1.0
+    if shrink:
+        scale = min(1.0, max(screen_w / vw, screen_h / vh) * max(1.0, min(5.0, float(zoom or 1))))
+    too_big = shrink and scale <= OPTIMIZE_DOWNSCALE
+    heavy_codec = shrink and probe.get("codec", "h264") not in HW_CODECS
+    fps30 = fps30 and probe.get("fps", 0) > FPS_LIMIT + 1
+    if not (too_big or heavy_codec or fps30):
         return None
+    if not too_big:
+        scale = 1.0
     w = max(2, int(vw * scale) // 2 * 2)
     h = max(2, int(vh * scale) // 2 * 2)
     st = os.stat(path)
     key = hashlib.sha1(f"{path}|{st.st_size}|{int(st.st_mtime)}".encode()).hexdigest()[:16]
-    return os.path.join(optimized_dir(), f"{key}-{w}x{h}.mp4"), w, h
+    rate = "30fps" if fps30 else "srcfps"
+    return os.path.join(optimized_dir(), f"{key}-{w}x{h}-{rate}.mp4"), w, h, fps30
 
 
 def pid_alive(pid):
@@ -2631,13 +2638,13 @@ def pid_alive(pid):
         return False
 
 
-def optimized_copy(path, screen_w, screen_h, zoom, config):
-    """The file to play in low-end mode: the optimized copy when it is ready, else
-    the original (starting the copy in the background, once)."""
-    target = optimized_target(path, screen_w, screen_h, zoom)
+def optimized_copy(path, screen_w, screen_h, zoom, config, shrink=True, fps30=False):
+    """The file to play: the copy when it is ready, else the original (starting the
+    copy in the background, once)."""
+    target = optimized_target(path, screen_w, screen_h, zoom, shrink, fps30)
     if target is None:
         return path
-    dest, w, h = target
+    dest, w, h, fps30 = target
     if os.path.isfile(dest):
         try:
             os.utime(dest)  # in use: kept by the cleanup below
@@ -2655,7 +2662,7 @@ def optimized_copy(path, screen_w, screen_h, zoom, config):
         pass
     os.makedirs(optimized_dir(), exist_ok=True)
     cmd = [sys.executable, os.path.abspath(__file__), "--config", config, "optimize", "--src", path, "--dest", dest,
-           "--width", str(w), "--height", str(h)]
+           "--width", str(w), "--height", str(h)] + (["--fps30"] if fps30 else [])
     import shutil
 
     if shutil.which("ionice"):
@@ -2681,7 +2688,7 @@ def prune_optimized(max_age_days=30):
     for name in names:
         p = os.path.join(optimized_dir(), name)
         try:
-            if now - os.path.getmtime(p) > max_age_days * 86400:
+            if OLD_COPY_RE.match(name) or now - os.path.getmtime(p) > max_age_days * 86400:
                 os.remove(p)
         except OSError:
             pass
@@ -2689,21 +2696,22 @@ def prune_optimized(max_age_days=30):
 
 def cmd_optimize(args):
     """Makes the low-end copy of a video (run detached by live-start): scaled to
-    --width x --height, at most 30 fps, H.264 (VA-API when it works, else x264)."""
+    --width x --height (and at most 30 fps with --fps30), H.264 (VA-API when it works,
+    else x264)."""
     dest = args.dest
     lock = dest + ".lock"
     tmp = f"{dest}.{os.getpid()}.part.mp4"
     log_path = dest + ".log"
     w, h = args.width, args.height
-    fps = f"fps=fps='min({OPTIMIZE_FPS},source_fps)'"
+    fps = f"fps=fps='min({FPS_LIMIT},source_fps)'," if args.fps30 else ""
     common = ["-map", "0:v:0", "-map", "0:a:0?", "-c:a", "aac", "-b:a", "128k", "-movflags", "+faststart", "-y"]
     attempts = []
     if os.path.exists("/dev/dri/renderD128"):
         attempts.append(["ffmpeg", "-hide_banner", "-v", "error", "-hwaccel", "vaapi", "-hwaccel_device", "/dev/dri/renderD128",
                          "-hwaccel_output_format", "vaapi", "-i", args.src,
-                         "-vf", f"{fps},scale_vaapi=w={w}:h={h}:format=nv12", "-c:v", "h264_vaapi", "-qp", "23"] + common + [tmp])
+                         "-vf", f"{fps}scale_vaapi=w={w}:h={h}:format=nv12", "-c:v", "h264_vaapi", "-qp", "23"] + common + [tmp])
     attempts.append(["ffmpeg", "-hide_banner", "-v", "error", "-i", args.src,
-                     "-vf", f"{fps},scale={w}:{h}:flags=bicubic,format=yuv420p", "-c:v", "libx264", "-preset", "veryfast",
+                     "-vf", f"{fps}scale={w}:{h}:flags=bicubic,format=yuv420p", "-c:v", "libx264", "-preset", "veryfast",
                      "-crf", "22", "-threads", "2"] + common + [tmp])
     ok = False
     try:
@@ -2749,8 +2757,10 @@ def cmd_live_start(args):
     volume = args.volume if args.volume >= 0 else (100 if args.audio else 0)
     volume = max(0, min(100, volume))
     perf = resolve_perf_mode(args.performance)
-    if perf == "lowend":
-        path = optimized_copy(path, args.screen_w, args.screen_h, args.zoom if args.fill == "crop" else 1.0, args.config)
+    if perf == "lowend" or args.fps30:
+        prune_optimized()  # also drops 1.31.0's copies
+        path = optimized_copy(path, args.screen_w, args.screen_h, args.zoom if args.fill == "crop" else 1.0, args.config,
+                              shrink=perf == "lowend", fps30=args.fps30)
     opts = ["loop", f"title={LIVE_TAG}"]
     opts += SMOOTH_OPTIONS if perf in ("smooth", "lowend") else ["hwdec=auto"]
     opts += FILL_OPTIONS.get(args.fill, FILL_OPTIONS["crop"])
@@ -2967,12 +2977,14 @@ def main():
     ls_.add_argument("--screen-w", type=int, default=0, help="output size in pixels (for the crop)")
     ls_.add_argument("--screen-h", type=int, default=0)
     ls_.add_argument("--pause-hidden", action="store_true")
-    ls_.add_argument("--performance", default="normal", choices=PERF_MODES)
+    ls_.add_argument("--performance", default="normal", help="normal / smooth / lowend")
+    ls_.add_argument("--fps30", action="store_true", help="play videos above 30 fps from a 30 fps copy")
     op = sub.add_parser("optimize", help="(internal) low-end copy of a video")
     op.add_argument("--src", required=True)
     op.add_argument("--dest", required=True)
     op.add_argument("--width", type=int, required=True)
     op.add_argument("--height", type=int, required=True)
+    op.add_argument("--fps30", action="store_true")
     lx = sub.add_parser("live-stop")
     lx.add_argument("--monitor", default="")
     lx.add_argument("--all", action="store_true")

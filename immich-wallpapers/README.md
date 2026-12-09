@@ -316,13 +316,15 @@ The photo on the selected monitor is outlined and labelled *Current wallpaper*.
   `video-zoom` / `video-pan` to show exactly that part. **Set as wallpaper** applies both; they are remembered for that video (by Immich id, or by file path) and
   used again whenever it is set, also from a tile click. Saved in `live-prefs.json` in the plugin's data directory.
   **Performance** (third row) sets how that video plays, for low-end laptops (Intel N100 / N150 and similar):
-  *Default* (the **Video Wallpaper Performance** setting), *Normal* (the original file, best scaling), *Smooth*
-  (lighter rendering, safe hardware decoding, late frames dropped instead of stalling) or *Low-end* (Smooth, and a
-  video much larger than the screen, above 30 fps or in a codec without common hardware decoding plays from a
-  lighter copy: scaled to the screen, 30 fps, H.264, made once in the background with VA-API when available, else
-  x264, at low priority; the original plays until the copy is ready, then the player switches within about 30 s).
-  Copies are cached in `~/.cache/noctalia/immich-wallpapers/optimized` and removed after a month unused. Like the
-  fill, the choice is remembered for that video.
+  *Default* (the **Video Wallpaper Performance** setting, *Normal* unless you change it), *Normal* (the original
+  file, best scaling), *Smooth* (lighter rendering, safe hardware decoding, late frames dropped instead of stalling)
+  or *Low-end* (Smooth, and a video much larger than the screen or in a codec without common hardware decoding
+  plays from a lighter copy: scaled to the screen, H.264, **same frame rate**). **Limit to 30 fps** (same row; off
+  unless the **Limit Video Wallpapers to 30 fps** setting is on) plays a video above 30 fps from a 30 fps copy; it
+  works with any of the modes. Copies are made once in the background (VA-API when available, else x264, at low
+  priority); the original plays until the copy is ready, then the player switches within about 30 s. They are cached
+  in `~/.cache/noctalia/immich-wallpapers/optimized` and removed after a month unused. Like the fill, these choices
+  are remembered for that video.
 
 - **Download** (Immich library): the download button under every photo or video, and in the preview bar, saves it
   to the download folder without setting it as wallpaper; it then shows a check mark and appears in My wallpapers.
@@ -361,7 +363,8 @@ Right-clicking the bar widget sets a random photo on every monitor.
 | Layout | How the panel and the preview's editor fit the screen: Automatic (compact below 1700 px wide), Compact (narrower controls and icon-only buttons in the panel, editor rows split) or Wide |
 | Play Sound of Video Wallpapers | Video wallpapers play muted unless this is on |
 | Pause Video Wallpapers When Hidden | Pause a video while windows cover the whole screen (mpvpaper's auto-pause), to save CPU and battery |
-| Video Wallpaper Performance | Default for videos without their own choice (see **Edit video**): *Auto* (default: *Low-end* on machines with 4 CPU threads or fewer, like the N100 / N150, else *Normal*), *Normal*, *Smooth* or *Low-end* |
+| Video Wallpaper Performance | Default for videos without their own choice (see **Edit video**): *Normal* (default), *Smooth* or *Low-end* |
+| Limit Video Wallpapers to 30 fps | Play videos above 30 fps from a 30 fps copy (off by default; each video can override it in **Edit video**) |
 
 ## IPC
 
