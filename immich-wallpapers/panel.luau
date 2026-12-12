@@ -25,6 +25,10 @@ local MODES = { "smart", "filename", "album", "recent", "random" }
 -- Client-side orderings of the loaded results. "default" keeps the server order
 -- (relevance for smart search, newest first otherwise).
 local SORTS = { "default", "color", "aspect", "resolution" }
+-- My wallpapers' sorts: the library's plus when it was added here (downloaded or imported) and when
+-- it was last applied. (A field, not a local: this chunk is at Luau's 200-local limit.)
+SORTS.wall = { "default", "favorites", "added", "applied", "color", "aspect", "resolution" }
+SORTS.confirmClear = false -- "Clear history?" showing next to the Recently applied sort
 
 -- Filters (applied by the helper while it pages through Immich).
 -- Swatch fill colors are fixed so they read the same in every theme.
@@ -285,7 +289,7 @@ local function persist()
     tab = tab,
     mineView = lastMineView,
     showSystem = showSystem,
-    wallSort = SORTS[wallSortIndex],
+    wallSort = SORTS.wall[wallSortIndex],
     wallSortReversed = wallSortReversed,
     wallColor = wallColor,
     wallResolution = RESOLUTIONS[wallResIndex].key,
@@ -1996,12 +2000,28 @@ end
 
 -- Both lists in one grid, newest first: every wallpaper (system toggle on), or only
 -- the starred ones (Favorites).
--- My wallpapers order: favorites first, then the chosen sort within each group.
+-- My wallpapers order: the chosen sort ("favorites": starred first, newest first in each group).
 -- Sort keys, computed once per entry before sorting (k1..k3: smaller sorts first).
 local function wallSortKeys(entry)
-  local sort = SORTS[wallSortIndex]
+  local sort = SORTS.wall[wallSortIndex]
   local item = entry.item
-  if sort == "color" then
+  if sort == "added" then
+    -- When the file was downloaded / added on this computer (not the photo's date).
+    entry.k1, entry.k2, entry.k3 = -(tonumber(item.added) or entry.mtime), 0, 0
+  elseif sort == "applied" then
+    -- Last put on a monitor (service history); never applied ones after, newest first.
+    local history = noctalia.state.get("appliedHistory")
+    local at = 0
+    if type(history) == "table" then
+      if item.id ~= nil then
+        at = tonumber(history[item.id]) or 0
+      end
+      if type(item.path) == "string" and item.path ~= "" then
+        at = math.max(at, tonumber(history[item.path]) or 0, tonumber(history["stem:" .. stemOf(item.path)]) or 0)
+      end
+    end
+    entry.k1, entry.k2, entry.k3 = -at, 0, 0
+  elseif sort == "color" then
     entry.k1, entry.k2, entry.k3 = colorKey(item)
   elseif sort == "aspect" or sort == "resolution" then
     local w, h = tonumber(item.width) or 0, tonumber(item.height) or 0
@@ -2013,7 +2033,10 @@ local function wallSortKeys(entry)
 end
 
 local function wallpaperLess(a, b)
-  if a.starred ~= b.starred then
+  if a.starred ~= b.starred and SORTS.wall[wallSortIndex] == "favorites" then
+    if wallSortReversed then
+      return b.starred
+    end
     return a.starred
   end
   local x, y = a, b
@@ -2937,14 +2960,22 @@ local function renderNow()
         }),
         ui.glyph({ name = "arrows-sort", size = 16, color = "on_surface_variant" }),
         ui.select({
-          key = "wall-sort",
-          width = 115,
-          options = sortLabels(),
+          -- Wider for the long names; its own key, since a select keeps its first width.
+          key = if SORTS.wall[wallSortIndex] == "added" or SORTS.wall[wallSortIndex] == "applied" then "wall-sort-wide" else "wall-sort",
+          width = if SORTS.wall[wallSortIndex] == "added" or SORTS.wall[wallSortIndex] == "applied" then 165 else 115,
+          options = (function()
+            local labels = {}
+            for _, key in ipairs(SORTS.wall) do
+              table.insert(labels, tr(`sort.options.{key}`))
+            end
+            return labels
+          end)(),
           selectedIndex = wallSortIndex - 1,
           onChange = function(index, _text)
             local newIndex = (tonumber(index) or 0) + 1
-            if SORTS[newIndex] ~= nil then
+            if SORTS.wall[newIndex] ~= nil then
               wallSortIndex = newIndex
+              SORTS.confirmClear = false
               persist()
               render()
             end
@@ -2978,7 +3009,7 @@ local function renderNow()
             noctalia.runAsync({ "xdg-open", common.myDir() }, function(_res) end, 10000)
           end
         end }),
-        ui.button({ key = "mine-add", visible = showSystem, text = if common.compactLayout() then nil else tr("mine.add"), tooltip = tr("mine.add"), glyph = "photo-plus", variant = "primary", controlSize = "sm", enabled = not importing, onClick = importImages }),
+        ui.button({ key = "mine-add", visible = showSystem, text = if common.compactLayout() or SORTS.wall[wallSortIndex] == "added" or SORTS.wall[wallSortIndex] == "applied" then nil else tr("mine.add"), tooltip = tr("mine.add"), glyph = "photo-plus", variant = "primary", controlSize = "sm", enabled = not importing, onClick = importImages }),
       }),
       wallFilterRow(),
       ui.row({ gap = 8, align = "center" }, {
@@ -2988,6 +3019,46 @@ local function renderNow()
           fontSize = 11,
           maxLines = 1,
           flexGrow = 1,
+        }),
+        -- Recently applied: clear the history (asks first, inline). In this row, not the
+        -- toolbar above, which has no room left.
+        ui.button({
+          key = "wall-history-clear",
+          visible = SORTS.wall[wallSortIndex] == "applied" and not SORTS.confirmClear,
+          glyph = "history-off",
+          variant = "ghost",
+          controlSize = "sm",
+          tooltip = tr("sort.clear_history"),
+          onClick = function()
+            SORTS.confirmClear = true
+            render()
+          end,
+        }),
+        ui.label({ text = tr("sort.clear_history_confirm"), visible = SORTS.wall[wallSortIndex] == "applied" and SORTS.confirmClear, fontSize = 12, color = "on_surface_variant" }),
+        ui.button({
+          key = "wall-history-clear-yes",
+          visible = SORTS.wall[wallSortIndex] == "applied" and SORTS.confirmClear,
+          glyph = "check",
+          variant = "destructive",
+          controlSize = "sm",
+          tooltip = tr("sort.clear_history"),
+          onClick = function()
+            SORTS.confirmClear = false
+            noctalia.state.set("appliedHistoryClear", `{noctalia.nowMs()}-{math.random(1000000)}`)
+            render()
+          end,
+        }),
+        ui.button({
+          key = "wall-history-clear-no",
+          visible = SORTS.wall[wallSortIndex] == "applied" and SORTS.confirmClear,
+          glyph = "x",
+          variant = "ghost",
+          controlSize = "sm",
+          tooltip = tr("favorite.confirm_no"),
+          onClick = function()
+            SORTS.confirmClear = false
+            render()
+          end,
         }),
         ui.label({
           text = (function()
@@ -3347,7 +3418,7 @@ local function restoreUiState()
     end
   end
   sortReversed = saved.sortReversed == true
-  for i, key in ipairs(SORTS) do
+  for i, key in ipairs(SORTS.wall) do
     if saved.wallSort == key then
       wallSortIndex = i
     end
@@ -3445,6 +3516,12 @@ end)
 -- The service started or stopped a video wallpaper: "Now showing" and the tile
 -- marks follow.
 -- A download's progress changed (common.runDownload): tiles show "12.3 / 50.0 MB".
+noctalia.state.watch("appliedHistory", function(_value)
+  if tab ~= "library" and SORTS.wall[wallSortIndex] == "applied" then
+    render()
+  end
+end)
+
 noctalia.state.watch("downloadProgress", function(_value)
   render() -- tiles and My wallpapers' download tiles (updates are throttled)
 end)

@@ -177,10 +177,15 @@
     "reversed": "Back to normal order",
     "options": {
       "default": "Default",
+      "favorites": "Favorites",
+      "added": "Recently added",
+      "applied": "Recently applied",
       "color": "Color",
       "aspect": "Aspect ratio",
       "resolution": "Resolution"
-    }
+    },
+    "clear_history": "Clear the recently applied history",
+    "clear_history_confirm": "Clear history?"
   },
   "settings_page": {
     "open": "Settings",

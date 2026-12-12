@@ -514,11 +514,91 @@ function onOutputsChanged()
   reconcileLive(true)
 end
 
+-- ── Recently applied ─────────────────────────────────────────────────────────
+-- When each wallpaper was last put on a monitor (from this plugin, Noctalia's own
+-- wallpaper panel, the command line…), for My wallpapers' "Recently applied" sort:
+-- shared state "appliedHistory" ({ [common.historyKey(path)] = nowMs }), saved in
+-- applied-history.json. Checked every 2 s; a video counts as the video, not its still.
+local HISTORY_FILE = if dataDir ~= nil then dataDir .. "/applied-history.json" else nil
+local HISTORY_MAX = 1000
+local appliedHistory = {}
+local historyShown = {} -- [output] = path last seen there
+local historyIsNew = HISTORY_FILE == nil or not noctalia.fileExists(HISTORY_FILE)
+if not historyIsNew then
+  local saved = noctalia.json.decode(noctalia.readFile(HISTORY_FILE) or "")
+  if type(saved) == "table" then
+    for key, at in pairs(saved) do
+      if type(key) == "string" and type(at) == "number" then
+        appliedHistory[key] = at
+      end
+    end
+  end
+end
+
+local function saveHistory()
+  local count = 0
+  for _ in pairs(appliedHistory) do
+    count += 1
+  end
+  if count > HISTORY_MAX then
+    local list = {}
+    for key, at in pairs(appliedHistory) do
+      table.insert(list, { key = key, at = at })
+    end
+    table.sort(list, function(a, b)
+      return a.at > b.at
+    end)
+    appliedHistory = {}
+    for i = 1, HISTORY_MAX do
+      appliedHistory[list[i].key] = list[i].at
+    end
+  end
+  noctalia.state.set("appliedHistory", table.clone(appliedHistory))
+  if HISTORY_FILE ~= nil then
+    noctalia.writeFile(HISTORY_FILE, noctalia.json.encode(appliedHistory) or "{}")
+  end
+end
+
+-- first: the wallpapers showing when the service starts are only remembered as "seen"
+-- (they count as applied only on the very first run, to start the history).
+local function trackApplied(first)
+  local changed = false
+  for _, output in ipairs(common.outputs()) do
+    local path = noctalia.wallpaperPath(output.name)
+    local entry = live[output.name]
+    if entry ~= nil and path == entry.poster then
+      path = entry.video
+    end
+    if type(path) == "string" and path ~= historyShown[output.name] then
+      historyShown[output.name] = path
+      local key = common.historyKey(path)
+      if key ~= nil and (not first or historyIsNew) then
+        appliedHistory[key] = noctalia.nowMs()
+        changed = true
+      end
+    end
+  end
+  if changed or first then
+    saveHistory()
+  end
+end
+trackApplied(true)
+
+noctalia.state.watch("appliedHistoryClear", function(seq)
+  if seq == nil or seq == noctalia.state.get("appliedHistoryCleared") then
+    return
+  end
+  noctalia.state.set("appliedHistoryCleared", seq)
+  appliedHistory = {} -- what is showing now stays "seen", so it does not come straight back
+  saveHistory()
+end)
+
 local ticks = 0
 noctalia.setUpdateInterval(2000)
 function update()
   ticks += 1
   reconcileLive(ticks % 15 == 0) -- every 30 s also restart a player that died
+  trackApplied(false)
 end
 
 -- Startup: players this plugin started but no longer tracks (e.g. left playing when

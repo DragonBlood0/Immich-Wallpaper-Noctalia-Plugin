@@ -1,5 +1,21 @@
 # Changelog
 
+## 1.32.0
+
+### Changed
+- Favorites no longer always come first in My wallpapers: each sort now orders everything. To see starred
+  wallpapers first, pick the new **Favorites** sort (the Favorites button still shows only the starred ones).
+
+### Added
+- New sorts in **My wallpapers**:
+  - **Favorites**: starred wallpapers first, newest first within each group.
+  - **Recently added**: when each file was downloaded or added on this computer (not the photo's date in Immich).
+  - **Recently applied**: when each wallpaper was last put on a monitor, whether from this plugin, Noctalia's own
+    wallpaper panel or the command line. Crops and upscales count for their original. The history starts with
+    what is showing when this version first runs.
+- **Clear history**: with Recently applied selected, a button next to the wallpaper count clears the history
+  (asks first).
+
 ## 1.31.1
 
 ### Changed

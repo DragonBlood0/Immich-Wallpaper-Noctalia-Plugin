@@ -245,7 +245,15 @@ The photo on the selected monitor is outlined and labelled *Current wallpaper*.
   **Wallpapers** (photos downloaded from Immich, marked **Local**: they live on this computer); the **Show system
   wallpapers** switch adds your own wallpapers folder to the same list (favorites first), together with **Add images**.
   **Favorites** shows the starred wallpapers: downloaded ones, plus your system wallpapers while **Show system wallpapers** is on. The same sorts as the library (Default = newest first,
-  Color from each thumbnail's average colour, Aspect ratio, Resolution, plus reverse) order the list after favorites.
+  Color from each thumbnail's average colour, Aspect ratio, Resolution, plus reverse) order the list, plus three of its
+  own: **Favorites** (starred wallpapers first, newest first within each group; before 1.32.0 favorites always came
+  first), **Recently added** (when the file was downloaded or added on this computer, not the photo's
+  date in Immich; from the file's creation time, falling back to its modification time on filesystems that don't
+  record it) and **Recently applied** (when it was last put on a monitor, from this plugin, Noctalia's wallpaper panel
+  or the command line; a crop or upscale counts for its original, a video for itself; never-applied ones follow).
+  The applied history is kept in `applied-history.json` in the plugin's data directory (up to 1000 wallpapers) and
+  starts with what is showing when 1.32.0 first runs; the **clear history** button next to the wallpaper count (shown
+  with that sort) empties it after a confirmation.
   The library's filters (colour, minimum resolution, aspect ratio, clear) work here too, on the local files.
 - **Favorites**: the star under a wallpaper (Wallpapers or System wallpapers, and on the monitor cards at the top)
   marks it as a favorite inside the plugin only, separate from Immich favorites. **Favorites** in My wallpapers

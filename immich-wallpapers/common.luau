@@ -631,6 +631,29 @@ end
 
 M.assetIdFromPath = assetIdFromPath
 
+-- Key of a wallpaper in the "recently applied" history (shared state "appliedHistory",
+-- { [key] = nowMs }, kept by the service): the Immich id for downloads (also their crops
+-- and upscales), "stem:<name>" for an edit of one of your own files (.edited/ etc.),
+-- else the path. nil for paths that are not a wallpaper choice (video still frames).
+function M.historyKey(path)
+  if type(path) ~= "string" or path == "" or string.find(path, "/live/posters/", 1, true) then
+    return nil
+  end
+  local id = assetIdFromPath(path)
+  if id ~= nil then
+    return id
+  end
+  local file = string.match(path, "/%.edited/([^/]+)$") or string.match(path, "/%.crops/([^/]+)$")
+    or string.match(path, "/%.upscaled/([^/]+)$")
+  if file ~= nil then
+    local stem = string.match(file, "^(.*)_crop%-") or string.match(file, "^(.*)_up%-") or string.match(file, "^(.*)_upscayl%-")
+    if stem ~= nil then
+      return "stem:" .. stem
+    end
+  end
+  return path
+end
+
 -- Immich asset id shown on `target` (a connector, or ALL_OUTPUTS when every output
 -- shows the same Immich photo); nil otherwise. getPath(connector) defaults to
 -- noctalia.wallpaperPath.

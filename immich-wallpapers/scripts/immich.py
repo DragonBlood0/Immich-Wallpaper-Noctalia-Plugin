@@ -1162,6 +1162,32 @@ def media_duration(path):
         return 0.0
 
 
+def birth_times(paths):
+    """{path: creation time} (when the file was downloaded / added; kept when the
+    plugin moves it), from GNU stat's %W in batches. Missing where the filesystem or
+    stat can't tell; callers fall back to the modification time."""
+    out = {}
+    paths = [p for p in paths if p]
+    for i in range(0, len(paths), 400):
+        chunk = paths[i:i + 400]
+        try:
+            res = subprocess.run(["stat", "-c", "%W", "--"] + chunk, capture_output=True, text=True,
+                                 timeout=20, stdin=subprocess.DEVNULL)
+        except (OSError, subprocess.SubprocessError):
+            return out
+        lines = res.stdout.splitlines()
+        if res.returncode != 0 or len(lines) != len(chunk):
+            continue  # a file vanished meanwhile: the batch can't be matched up
+        for path, line in zip(chunk, lines):
+            try:
+                t = int(line.strip())
+            except ValueError:
+                continue
+            if t > 0:
+                out[path] = t
+    return out
+
+
 def video_size(path):
     """Display width/height of a video's first video stream (ffprobe), rotation applied."""
     try:
@@ -1289,6 +1315,10 @@ def cmd_local(args):
     ordered = sorted(groups.items(), key=lambda kv: kv[1]["mtime"], reverse=True)
     with ThreadPoolExecutor(max_workers=6) as pool:
         items = list(pool.map(build, ordered))
+    # When each was downloaded (Recently downloaded sort): the original's creation time.
+    born = birth_times([i["path"] for i in items])
+    for i in items:
+        i["added"] = born.get(i["path"], i["mtime"])
     save_size_cache()
     return {"items": items, "dir": folder, "bytes": sum(i["bytes"] for i in items)}
 
@@ -1616,6 +1646,9 @@ def cmd_mine(args):
 
     with ThreadPoolExecutor(max_workers=6) as pool:
         items = list(pool.map(build, entries))
+    born = birth_times([i["path"] for i in items])  # when each was added (Recently downloaded sort)
+    for i in items:
+        i["added"] = born.get(i["path"], i["mtime"])
     save_size_cache()
     return {"items": items, "dir": folder, "bytes": sum(i["bytes"] for i in items)}
 
