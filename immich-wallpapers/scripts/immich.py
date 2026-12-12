@@ -1315,10 +1315,38 @@ def cmd_local(args):
     ordered = sorted(groups.items(), key=lambda kv: kv[1]["mtime"], reverse=True)
     with ThreadPoolExecutor(max_workers=6) as pool:
         items = list(pool.map(build, ordered))
-    # When each was downloaded (Recently downloaded sort): the original's creation time.
+    # When each was downloaded (Recently added sort): the ORIGINAL's creation time (its
+    # own mtime where the filesystem has none), never an edit's. Remembered per Immich id
+    # (the earliest seen), so deleting / re-downloading the original or editing it later
+    # doesn't make it "new". No original seen yet: 0 (sorts last).
+    added_path = os.path.join(CACHE_DIR, "added-times.json")
+    try:
+        with open(added_path, encoding="utf-8") as fh:
+            known = {k: int(v) for k, v in json.load(fh).items()}
+    except (OSError, ValueError, AttributeError, TypeError):
+        known = {}
+    before = dict(known)
     born = birth_times([i["path"] for i in items])
     for i in items:
-        i["added"] = born.get(i["path"], i["mtime"])
+        if i["path"]:
+            t = born.get(i["path"])
+            if t is None:
+                try:
+                    t = int(os.stat(i["path"]).st_mtime)
+                except OSError:
+                    t = None
+            if t:
+                known[i["id"]] = min(known.get(i["id"], t), t)
+        i["added"] = known.get(i["id"], 0)
+    if known != before:
+        try:
+            os.makedirs(CACHE_DIR, exist_ok=True)
+            tmp = f"{added_path}.{os.getpid()}.part"
+            with open(tmp, "w", encoding="utf-8") as fh:
+                json.dump(known, fh)
+            os.replace(tmp, added_path)
+        except OSError:
+            pass
     save_size_cache()
     return {"items": items, "dir": folder, "bytes": sum(i["bytes"] for i in items)}
 

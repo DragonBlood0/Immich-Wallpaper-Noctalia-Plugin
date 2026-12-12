@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.32.1
+
+### Fixed
+- **Recently added** moved a photo to the front when it was edited (cropped or upscaled), or when its original had
+  been deleted and was downloaded again. It now uses only when the original was first downloaded, which the plugin
+  remembers (in `added-times.json` in its cache folder). Photos whose original was never on this computer (only
+  edits) sort last.
+
 ## 1.32.0
 
 ### Changed

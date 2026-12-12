@@ -249,7 +249,9 @@ The photo on the selected monitor is outlined and labelled *Current wallpaper*.
   own: **Favorites** (starred wallpapers first, newest first within each group; before 1.32.0 favorites always came
   first), **Recently added** (when the file was downloaded or added on this computer, not the photo's
   date in Immich; from the file's creation time, falling back to its modification time on filesystems that don't
-  record it) and **Recently applied** (when it was last put on a monitor, from this plugin, Noctalia's wallpaper panel
+  record it. For Immich downloads only the original counts, never a crop or upscale, and the first time it was seen
+  is remembered, so editing it or re-downloading its original doesn't make it new; one whose original was never on
+  this computer sorts last) and **Recently applied** (when it was last put on a monitor, from this plugin, Noctalia's wallpaper panel
   or the command line; a crop or upscale counts for its original, a video for itself; never-applied ones follow).
   The applied history is kept in `applied-history.json` in the plugin's data directory (up to 1000 wallpapers) and
   starts with what is showing when 1.32.0 first runs; the **clear history** button next to the wallpaper count (shown
